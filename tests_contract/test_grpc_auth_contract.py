@@ -3,7 +3,7 @@ Contract test for the bearer-token client interceptors against a real gRPC serve
 
 tests/ replaces grpc with a mock, so it cannot subclass the interceptor base classes; this is
 where they run against the real package. The server is in-process: it records the
-`authorization` header of every call kind, which is exactly what dengjen-tts-grpc.exe checks.
+`authorization` header of every call kind, which matches the bearer check in dengjen-tts-grpc.exe.
 """
 
 import asyncio

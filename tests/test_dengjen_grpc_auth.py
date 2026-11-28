@@ -1,8 +1,3 @@
-"""
-Tests for the per-launch bearer token: the token itself, the client interceptors that
-attach it, and the way the adapter hands it to the helper it spawns.
-"""
-
 import re
 import subprocess
 import types
@@ -42,7 +37,6 @@ class _FakeProcess:
 
 @pytest.fixture
 def spawn(monkeypatch, tmp_path):
-    """Run start_grpc_server() with the process, log and listening port faked."""
     for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP"):
         monkeypatch.setattr(subprocess, name, 1, raising=False)
     monkeypatch.setattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 1, raising=False)

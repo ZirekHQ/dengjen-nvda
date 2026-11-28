@@ -27,8 +27,7 @@ def with_bearer(client_call_details, token):
 def client_interceptors(token):
     """One interceptor per call kind, each adding the bearer header.
 
-    The classes are built here, not at import, because the unit suite replaces grpc with a mock
-    that cannot be subclassed; only the contract suite and NVDA run with the real package.
+    Classes are defined per call so this module still imports when grpc is a test mock.
     """
     aio = grpc.aio
 
