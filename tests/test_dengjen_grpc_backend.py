@@ -1077,7 +1077,7 @@ class TestInitializeChannelPortStaleness:
 
         created_channels = []
 
-        def _create_channel(target):
+        def _create_channel(target, interceptors=None):
             channel = _FakeAioChannelForInitialize()
             channel.target = target
             created_channels.append(channel)

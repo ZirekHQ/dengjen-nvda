@@ -77,11 +77,13 @@ with import_bundled_library():
     import grpc
 
     from ... import aio
+    from .auth import TOKEN_ENVIRONMENT_VARIABLE, client_interceptors, new_token
     from .grpc_protos import dengjen_grpc_pb2 as msgs
     from .grpc_protos.dengjen_grpc_pb2_grpc import DengjenGrpcStub
 
 
 DENGJEN_GRPC_SERVER_PORT = None
+DENGJEN_GRPC_AUTH_TOKEN = None
 GRPC_SERVER_PROCESS = None
 SERVER_LOG_HANDLE = None
 CHANNEL = None
@@ -147,7 +149,11 @@ def _wait_for_listening_port(process, log_path, timeout=None, poll_interval=0.05
 
 
 def _clear_saved_server_state():
-    for name in ("DENGJEN_GRPC_SERVER_PORT", "GRPC_SERVER_PROCESS"):
+    for name in (
+        "DENGJEN_GRPC_SERVER_PORT",
+        "GRPC_SERVER_PROCESS",
+        "DENGJEN_GRPC_AUTH_TOKEN",
+    ):
         if hasattr(globalVars, name):
             delattr(globalVars, name)
 
@@ -297,9 +303,11 @@ def _with_espeak_hint(message):
 
 def start_grpc_server():
     global GRPC_SERVER_PROCESS, DENGJEN_GRPC_SERVER_PORT, SERVER_LOG_HANDLE
+    global DENGJEN_GRPC_AUTH_TOKEN
     if _saved_server_is_alive():
         DENGJEN_GRPC_SERVER_PORT = globalVars.DENGJEN_GRPC_SERVER_PORT
         GRPC_SERVER_PROCESS = globalVars.GRPC_SERVER_PROCESS
+        DENGJEN_GRPC_AUTH_TOKEN = getattr(globalVars, "DENGJEN_GRPC_AUTH_TOKEN", None)
         return True
     _clear_saved_server_state()
     _release_previous_server()
@@ -313,9 +321,11 @@ def start_grpc_server():
         return False
     grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
     nvda_espeak_dir = _nvda_espeak_data_dir()
+    token = new_token()
     env = os.environ.copy()
     env.update(
         {
+            TOKEN_ENVIRONMENT_VARIABLE: token,
             "DENGJEN_GRPC_SERVER_PORT": "0",
             "DENGJEN_ESPEAKNG_DATA_DIRECTORY": os.fspath(nvda_espeak_dir),
             "DENGJEN_GRPC": "info",
@@ -376,9 +386,17 @@ def start_grpc_server():
             SERVER_LOG_HANDLE.close()
             SERVER_LOG_HANDLE = None
         return False
+    DENGJEN_GRPC_AUTH_TOKEN = token
     globalVars.DENGJEN_GRPC_SERVER_PORT = DENGJEN_GRPC_SERVER_PORT
     globalVars.GRPC_SERVER_PROCESS = GRPC_SERVER_PROCESS
+    globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
     return True
+
+
+def _channel_interceptors():
+    if DENGJEN_GRPC_AUTH_TOKEN is None:
+        return None
+    return client_interceptors(DENGJEN_GRPC_AUTH_TOKEN)
 
 
 @aio.asyncio_coroutine_to_concurrent_future
@@ -410,7 +428,9 @@ async def initialize():
         CHANNEL = None
         CHANNEL_PORT = None
         DENGJEN_GRPC_SERVICE = None
-    CHANNEL = grpc.aio.insecure_channel(f"localhost:{port}")
+    CHANNEL = grpc.aio.insecure_channel(
+        f"localhost:{port}", interceptors=_channel_interceptors()
+    )
     CHANNEL_PORT = port
     DENGJEN_GRPC_SERVICE = DengjenGrpcStub(CHANNEL)
 
