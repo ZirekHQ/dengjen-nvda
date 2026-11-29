@@ -88,6 +88,7 @@ GRPC_SERVER_PROCESS = None
 SERVER_LOG_HANDLE = None
 CHANNEL = None
 CHANNEL_PORT = None
+CHANNEL_AUTH_TOKEN = None
 DENGJEN_GRPC_SERVICE = None
 SERVER_CHECK_TIMEOUT = 15
 
@@ -401,7 +402,7 @@ def _channel_interceptors():
 
 @aio.asyncio_coroutine_to_concurrent_future
 async def initialize():
-    global CHANNEL, CHANNEL_PORT, DENGJEN_GRPC_SERVICE
+    global CHANNEL, CHANNEL_PORT, CHANNEL_AUTH_TOKEN, DENGJEN_GRPC_SERVICE
     grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
     await aio.run_in_executor(_reap_if_needed, grpc_server_exe)
     if not start_grpc_server():
@@ -411,12 +412,14 @@ async def initialize():
         try:
             # grpc.aio binds a channel to the loop that created it, so a channel
             # outliving its loop has to be replaced rather than reused. A new
-            # helper also receives a new port, which invalidates the old channel.
+            # helper has a new token, and the OS may reuse its port number, so the
+            # token decides whether the channel still belongs to this helper.
             channel_loop = getattr(CHANNEL, "_loop", None)
             if (
                 channel_loop is aio.ENGINE.event_loop
                 and aio.ENGINE.event_loop.is_running()
                 and CHANNEL_PORT == port
+                and CHANNEL_AUTH_TOKEN == DENGJEN_GRPC_AUTH_TOKEN
             ):
                 return
         except Exception:
@@ -432,6 +435,7 @@ async def initialize():
         f"localhost:{port}", interceptors=_channel_interceptors()
     )
     CHANNEL_PORT = port
+    CHANNEL_AUTH_TOKEN = DENGJEN_GRPC_AUTH_TOKEN
     DENGJEN_GRPC_SERVICE = DengjenGrpcStub(CHANNEL)
 
 

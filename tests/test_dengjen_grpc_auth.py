@@ -59,7 +59,8 @@ def spawn(monkeypatch, tmp_path):
         "GRPC_SERVER_PROCESS",
         "DENGJEN_GRPC_AUTH_TOKEN",
     ):
-        monkeypatch.delattr(globalVars, name, raising=False)
+        monkeypatch.setattr(globalVars, name, None, raising=False)
+        monkeypatch.delattr(globalVars, name)
     launches = []
 
     def fake_popen(**kwargs):
@@ -67,13 +68,7 @@ def spawn(monkeypatch, tmp_path):
         return _FakeProcess()
 
     monkeypatch.setattr(dengjen_grpc.subprocess, "Popen", fake_popen)
-    yield types.SimpleNamespace(launches=launches)
-    for name in (
-        "DENGJEN_GRPC_SERVER_PORT",
-        "GRPC_SERVER_PROCESS",
-        "DENGJEN_GRPC_AUTH_TOKEN",
-    ):
-        monkeypatch.delattr(globalVars, name, raising=False)
+    return types.SimpleNamespace(launches=launches)
 
 
 def test_the_helper_is_launched_with_a_fresh_token_in_its_environment(spawn):
