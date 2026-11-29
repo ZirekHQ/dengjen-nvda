@@ -367,7 +367,9 @@ def _patched_grpc(target):
             )
             grpc_mod.grpc = types.SimpleNamespace(
                 aio=types.SimpleNamespace(
-                    insecure_channel=lambda _target: _FakeGrpcChannel()
+                    insecure_channel=lambda _target, interceptors=None: (
+                        _FakeGrpcChannel()
+                    )
                 )
             )
             grpc_mod.DengjenGrpcStub = lambda _channel: service

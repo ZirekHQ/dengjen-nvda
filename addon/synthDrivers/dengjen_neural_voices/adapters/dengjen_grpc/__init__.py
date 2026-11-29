@@ -77,15 +77,18 @@ with import_bundled_library():
     import grpc
 
     from ... import aio
+    from .auth import TOKEN_ENVIRONMENT_VARIABLE, client_interceptors, new_token
     from .grpc_protos import dengjen_grpc_pb2 as msgs
     from .grpc_protos.dengjen_grpc_pb2_grpc import DengjenGrpcStub
 
 
 DENGJEN_GRPC_SERVER_PORT = None
+DENGJEN_GRPC_AUTH_TOKEN = None
 GRPC_SERVER_PROCESS = None
 SERVER_LOG_HANDLE = None
 CHANNEL = None
 CHANNEL_PORT = None
+CHANNEL_AUTH_TOKEN = None
 DENGJEN_GRPC_SERVICE = None
 SERVER_CHECK_TIMEOUT = 15
 
@@ -147,7 +150,11 @@ def _wait_for_listening_port(process, log_path, timeout=None, poll_interval=0.05
 
 
 def _clear_saved_server_state():
-    for name in ("DENGJEN_GRPC_SERVER_PORT", "GRPC_SERVER_PROCESS"):
+    for name in (
+        "DENGJEN_GRPC_SERVER_PORT",
+        "GRPC_SERVER_PROCESS",
+        "DENGJEN_GRPC_AUTH_TOKEN",
+    ):
         if hasattr(globalVars, name):
             delattr(globalVars, name)
 
@@ -297,9 +304,11 @@ def _with_espeak_hint(message):
 
 def start_grpc_server():
     global GRPC_SERVER_PROCESS, DENGJEN_GRPC_SERVER_PORT, SERVER_LOG_HANDLE
+    global DENGJEN_GRPC_AUTH_TOKEN
     if _saved_server_is_alive():
         DENGJEN_GRPC_SERVER_PORT = globalVars.DENGJEN_GRPC_SERVER_PORT
         GRPC_SERVER_PROCESS = globalVars.GRPC_SERVER_PROCESS
+        DENGJEN_GRPC_AUTH_TOKEN = getattr(globalVars, "DENGJEN_GRPC_AUTH_TOKEN", None)
         return True
     _clear_saved_server_state()
     _release_previous_server()
@@ -313,9 +322,11 @@ def start_grpc_server():
         return False
     grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
     nvda_espeak_dir = _nvda_espeak_data_dir()
+    token = new_token()
     env = os.environ.copy()
     env.update(
         {
+            TOKEN_ENVIRONMENT_VARIABLE: token,
             "DENGJEN_GRPC_SERVER_PORT": "0",
             "DENGJEN_ESPEAKNG_DATA_DIRECTORY": os.fspath(nvda_espeak_dir),
             "DENGJEN_GRPC": "info",
@@ -376,14 +387,22 @@ def start_grpc_server():
             SERVER_LOG_HANDLE.close()
             SERVER_LOG_HANDLE = None
         return False
+    DENGJEN_GRPC_AUTH_TOKEN = token
     globalVars.DENGJEN_GRPC_SERVER_PORT = DENGJEN_GRPC_SERVER_PORT
     globalVars.GRPC_SERVER_PROCESS = GRPC_SERVER_PROCESS
+    globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
     return True
+
+
+def _channel_interceptors():
+    if DENGJEN_GRPC_AUTH_TOKEN is None:
+        return None
+    return client_interceptors(DENGJEN_GRPC_AUTH_TOKEN)
 
 
 @aio.asyncio_coroutine_to_concurrent_future
 async def initialize():
-    global CHANNEL, CHANNEL_PORT, DENGJEN_GRPC_SERVICE
+    global CHANNEL, CHANNEL_PORT, CHANNEL_AUTH_TOKEN, DENGJEN_GRPC_SERVICE
     grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
     await aio.run_in_executor(_reap_if_needed, grpc_server_exe)
     if not start_grpc_server():
@@ -393,12 +412,14 @@ async def initialize():
         try:
             # grpc.aio binds a channel to the loop that created it, so a channel
             # outliving its loop has to be replaced rather than reused. A new
-            # helper also receives a new port, which invalidates the old channel.
+            # helper has a new token, and the OS may reuse its port number, so the
+            # token decides whether the channel still belongs to this helper.
             channel_loop = getattr(CHANNEL, "_loop", None)
             if (
                 channel_loop is aio.ENGINE.event_loop
                 and aio.ENGINE.event_loop.is_running()
                 and CHANNEL_PORT == port
+                and CHANNEL_AUTH_TOKEN == DENGJEN_GRPC_AUTH_TOKEN
             ):
                 return
         except Exception:
@@ -410,8 +431,11 @@ async def initialize():
         CHANNEL = None
         CHANNEL_PORT = None
         DENGJEN_GRPC_SERVICE = None
-    CHANNEL = grpc.aio.insecure_channel(f"localhost:{port}")
+    CHANNEL = grpc.aio.insecure_channel(
+        f"localhost:{port}", interceptors=_channel_interceptors()
+    )
     CHANNEL_PORT = port
+    CHANNEL_AUTH_TOKEN = DENGJEN_GRPC_AUTH_TOKEN
     DENGJEN_GRPC_SERVICE = DengjenGrpcStub(CHANNEL)
 
 

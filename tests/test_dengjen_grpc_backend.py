@@ -1072,12 +1072,20 @@ class TestInitializeChannelPortStaleness:
     CHANNEL_PORT closes that gap."""
 
     @staticmethod
-    def _run_initialize_with(monkeypatch, *, channel, channel_port, new_port):
+    def _run_initialize_with(
+        monkeypatch,
+        *,
+        channel,
+        channel_port,
+        new_port,
+        channel_token=None,
+        new_token=None,
+    ):
         import asyncio
 
         created_channels = []
 
-        def _create_channel(target):
+        def _create_channel(target, interceptors=None):
             channel = _FakeAioChannelForInitialize()
             channel.target = target
             created_channels.append(channel)
@@ -1091,6 +1099,8 @@ class TestInitializeChannelPortStaleness:
             channel._loop = loop
             monkeypatch.setattr(dengjen_grpc, "CHANNEL", channel)
             monkeypatch.setattr(dengjen_grpc, "CHANNEL_PORT", channel_port)
+            monkeypatch.setattr(dengjen_grpc, "CHANNEL_AUTH_TOKEN", channel_token)
+            monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_AUTH_TOKEN", new_token)
             monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", "old-stub")
             # The confirmed port of the helper start_grpc_server() decided
             # to run with -- the same one whether it reused a live saved
@@ -1130,6 +1140,24 @@ class TestInitializeChannelPortStaleness:
         assert dengjen_grpc.CHANNEL_PORT == 50052
         assert dengjen_grpc.DENGJEN_GRPC_SERVICE is not None
         assert dengjen_grpc.DENGJEN_GRPC_SERVICE != "old-stub"
+
+    def test_rebuilds_the_channel_when_the_os_reuses_the_port_for_a_new_helper(
+        self, monkeypatch
+    ):
+        old_channel = _FakeAioChannelForInitialize()
+
+        created_channels = self._run_initialize_with(
+            monkeypatch,
+            channel=old_channel,
+            channel_port=50051,
+            new_port=50051,
+            channel_token="old-token",
+            new_token="new-token",
+        )
+
+        assert old_channel.close_awaited
+        assert len(created_channels) == 1
+        assert dengjen_grpc.CHANNEL_AUTH_TOKEN == "new-token"
 
     def test_reuses_the_channel_when_the_port_is_unchanged(self, monkeypatch):
         channel = _FakeAioChannelForInitialize()
