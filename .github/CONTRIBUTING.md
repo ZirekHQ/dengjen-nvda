@@ -149,7 +149,6 @@ Conventions used in this project:
 - **Commit messages**: short imperative subject, blank line, then a body that explains *why*. Reference the relevant issue or upstream report (e.g. "Closes #5", "mirrored from upstream sonata-nvda#30").
 - **PR titles**: same conventional-commits style as the lead commit (`fix:`, `feat:`, `chore:`, `docs:`).
 - **Branch naming**: `fix/<short-slug>`, `feat/<short-slug>`, `chore/<short-slug>`.
-- **No `Co-Authored-By` trailers.**
 
 ## Cutting a release
 
