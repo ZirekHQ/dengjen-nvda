@@ -66,6 +66,7 @@ _dengjen_pkg.__path__ = [_SYNTH_PKG_DIR]
 sys.modules.setdefault("dengjen_neural_voices", _dengjen_pkg)
 
 from dengjen_neural_voices import aio
+from dengjen_neural_voices.adapters import dengjen_grpc
 from dengjen_neural_voices.adapters.dengjen_grpc import DengjenGrpcBackend
 
 VOICE_KEY = "vi_VN-vivos-x_low"
@@ -103,6 +104,16 @@ def backend():
 
 
 class TestDengjenGrpcBackendContract:
+    def test_the_spawned_server_rejects_a_call_without_its_launch_token(self, backend):
+        grpc = dengjen_grpc.grpc
+        address = f"localhost:{dengjen_grpc.DENGJEN_GRPC_SERVER_PORT}"
+        with grpc.insecure_channel(address) as channel:
+            stub = dengjen_grpc.DengjenGrpcStub(channel)
+            with pytest.raises(grpc.RpcError) as rejection:
+                stub.GetDengjenVersion(dengjen_grpc.msgs.Empty(), timeout=CALL_TIMEOUT)
+
+        assert rejection.value.code() == grpc.StatusCode.UNAUTHENTICATED
+
     def test_check_version_returns_a_non_empty_string(self, backend):
         version = backend.check_version()
         assert isinstance(version, str)
