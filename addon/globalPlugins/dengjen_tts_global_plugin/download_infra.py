@@ -9,7 +9,6 @@ module that imports wx, gui, and core."""
 
 import math
 import os
-import re
 import shutil
 import ssl
 import urllib.parse
@@ -170,24 +169,6 @@ def resumable_partial_size(target_file, expected_size):
     if expected_size and existing_size >= expected_size:
         return 0
     return existing_size
-
-
-CONTENT_RANGE_TOTAL_REGEX = re.compile(r"bytes \d+-\d+/(\d+)")
-
-
-def archive_total_size(response):
-    """The archive's full size, for a request that may itself be a resume.
-
-    A 206 reports only the remaining bytes via Content-Length, so the total
-    comes from Content-Range's `.../<total>` instead; a fresh 200 reports the
-    full size directly. An unparseable or wildcard Content-Range yields 0
-    (unknown), rather than a resume offset that would overshoot the max on
-    progress updates and fail the post-download size check.
-    """
-    if response.status == 206:
-        match = CONTENT_RANGE_TOTAL_REGEX.match(response.getheader("Content-Range", ""))
-        return int(match.group(1)) if match else 0
-    return int(response.getheader("Content-Length", 0))
 
 
 def stream_to_file(

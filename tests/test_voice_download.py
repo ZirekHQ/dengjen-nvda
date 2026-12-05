@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 from concurrent.futures import Future
@@ -721,6 +722,10 @@ class TestVoicesCache:
         name = os.path.basename(voice_download.PIPER_VOICES_JSON_LOCAL_CACHE)
         assert voice_download.PIPER_VOICES_REVISION[:12] in name
 
+    def test_cache_file_name_embeds_the_pinned_rt_revision(self):
+        name = os.path.basename(voice_download.PIPER_VOICES_JSON_LOCAL_CACHE)
+        assert voice_download.PIPER_RT_REVISION[:12] in name
+
     def test_get_voices_from_cache_returns_none_when_file_is_missing(self, cache_path):
         assert voice_download._get_voices_from_cache() is None
 
@@ -1280,6 +1285,38 @@ class TestPiperVoiceDownloaderDoneCallback:
         messagebox_mock.assert_called_once()
 
 
+def _pin(monkeypatch, name, body):
+    pin = voice_download.RTArchivePin(len(body), hashlib.sha256(body).hexdigest())
+    monkeypatch.setitem(voice_download.RT_ARCHIVE_PINS, name, pin)
+    return pin
+
+
+def _download_archive(download_dir, progress_callback=None):
+    return PiperRTVoiceDownloader._do_download_archive(
+        "https://example.com/voice.tar.gz",
+        "voice.tar.gz",
+        str(download_dir),
+        progress_callback or MagicMock(),
+    )
+
+
+class TestRTSourcesArePinned:
+    def test_catalogue_and_archives_come_from_the_pinned_revision(self):
+        revision = voice_download.PIPER_RT_REVISION
+
+        assert f"/raw/{revision}/" in voice_download.DEFAULT_RT_LIST_URL
+        assert voice_download.DEFAULT_RT_DOWNLOAD_PREFIX.endswith(
+            f"/resolve/{revision}"
+        )
+
+    def test_every_pin_has_a_size_and_a_sha256(self):
+        assert voice_download.RT_ARCHIVE_PINS
+        for name, pin in voice_download.RT_ARCHIVE_PINS.items():
+            assert name.endswith(".tar.gz")
+            assert pin.size > 0
+            assert re.fullmatch("[0-9a-f]{64}", pin.sha256)
+
+
 class TestPiperRTVoiceDownloader:
     def test_construction_requires_an_rt_variant(self):
         voice = _piper_voice(has_rt_variant=False)
@@ -1297,15 +1334,24 @@ class TestPiperRTVoiceDownloader:
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
-        target, expected_size = PiperRTVoiceDownloader._do_download_archive(
-            "https://example.com/voice.tar.gz",
-            "voice.tar.gz",
-            str(tmp_path),
-            MagicMock(),
-        )
+        pin = _pin(monkeypatch, "voice.tar.gz", body)
+
+        target, sha256 = _download_archive(tmp_path)
+
         with open(target, "rb") as f:
             assert f.read() == body
-        assert expected_size == len(body)
+        assert sha256 == pin.sha256
+
+    def test_an_unpinned_archive_is_refused_before_any_request(
+        self, tmp_path, monkeypatch
+    ):
+        fake_request = _FakeMureq()
+        monkeypatch.setattr(download_infra, "request", fake_request)
+
+        with pytest.raises(RuntimeError, match="No pin"):
+            _download_archive(tmp_path)
+
+        assert fake_request.yield_calls == []
 
     def test_do_download_archive_resumes_a_partial_by_sending_a_range_header(
         self, tmp_path, monkeypatch
@@ -1325,53 +1371,47 @@ class TestPiperRTVoiceDownloader:
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
+        pin = _pin(monkeypatch, "voice.tar.gz", already + rest)
 
-        target, expected_size = PiperRTVoiceDownloader._do_download_archive(
-            "https://example.com/voice.tar.gz",
-            "voice.tar.gz",
-            str(tmp_path),
-            MagicMock(),
-        )
+        target, sha256 = _download_archive(tmp_path)
 
         with open(target, "rb") as f:
             assert f.read() == already + rest
-        assert expected_size == len(already) + len(rest)
+        assert sha256 == pin.sha256
         assert fake_request.yield_calls[0]["headers"] == {"Range": "bytes=8-"}
 
-    def test_do_download_archive_restarts_from_scratch_on_416_from_a_stale_leftover(
+    def test_do_download_archive_hashes_the_bytes_already_on_disk(
         self, tmp_path, monkeypatch
     ):
-        stale = b"already-complete-archive"
-        (tmp_path / "voice.tar.gz").write_bytes(stale)
-        full_body = b"fresh-archive-bytes"
+        (tmp_path / "voice.tar.gz").write_bytes(b"tampered")
         fake_request = _FakeMureq(
-            stream_responses=[
-                _FakeResponse(status=416, headers={}, body=b""),
-                _FakeResponse(
-                    status=200,
-                    headers={"Content-Length": str(len(full_body))},
-                    body=full_body,
-                ),
-            ]
+            stream_responses=[_FakeResponse(status=206, body=b"bytes")]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
+        _pin(monkeypatch, "voice.tar.gz", b"archive-bytes")
 
-        target, expected_size = PiperRTVoiceDownloader._do_download_archive(
-            "https://example.com/voice.tar.gz",
-            "voice.tar.gz",
-            str(tmp_path),
-            MagicMock(),
+        __, sha256 = _download_archive(tmp_path)
+
+        assert sha256 == hashlib.sha256(b"tamperedbytes").hexdigest()
+
+    def test_do_download_archive_restarts_when_the_leftover_is_already_full_size(
+        self, tmp_path, monkeypatch
+    ):
+        body = b"fresh-archive-bytes"
+        (tmp_path / "voice.tar.gz").write_bytes(b"x" * len(body))
+        fake_request = _FakeMureq(
+            stream_responses=[_FakeResponse(status=200, body=body)]
         )
+        monkeypatch.setattr(download_infra, "request", fake_request)
+        _pin(monkeypatch, "voice.tar.gz", body)
+
+        target, __ = _download_archive(tmp_path)
 
         with open(target, "rb") as f:
-            assert f.read() == full_body
-        assert expected_size == len(full_body)
-        assert fake_request.yield_calls[0]["headers"] == {
-            "Range": f"bytes={len(stale)}-"
-        }
-        assert not fake_request.yield_calls[1].get("headers")
+            assert f.read() == body
+        assert not fake_request.yield_calls[0].get("headers")
 
-    def test_do_download_archive_reraises_a_non_416_failure_without_deleting(
+    def test_do_download_archive_keeps_the_partial_when_the_server_fails(
         self, tmp_path, monkeypatch
     ):
         leftover = b"partial-bytes"
@@ -1383,16 +1423,10 @@ class TestPiperRTVoiceDownloader:
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
-        voices_dir = str(tmp_path)
-        progress_reporter = MagicMock()
+        _pin(monkeypatch, "voice.tar.gz", leftover + b"-and-more")
 
         with pytest.raises(RuntimeError, match=r"\(status 500\)"):
-            PiperRTVoiceDownloader._do_download_archive(
-                "https://example.com/voice.tar.gz",
-                "voice.tar.gz",
-                voices_dir,
-                progress_reporter,
-            )
+            _download_archive(tmp_path)
 
         assert target_path.read_bytes() == leftover
 
@@ -1423,7 +1457,9 @@ class TestPiperRTVoiceDownloader:
         downloader = PiperRTVoiceDownloader(voice, success_callback=MagicMock())
         downloader.progress_dialog = MagicMock()
 
-        downloader.done_callback((str(tar_path), tar_path.stat().st_size))
+        pin = _pin(monkeypatch, tar_path.name, tar_path.read_bytes())
+
+        downloader.done_callback((str(tar_path), pin.sha256))
 
         installed = (
             voices_dir / "en_US-lessac+RT-medium" / "en_US-lessac+RT-medium.onnx"
@@ -1448,13 +1484,15 @@ class TestPiperRTVoiceDownloader:
         downloader = PiperRTVoiceDownloader(voice, success_callback=MagicMock())
         downloader.progress_dialog = MagicMock()
 
-        downloader.done_callback((str(not_a_tar), not_a_tar.stat().st_size))
+        pin = _pin(monkeypatch, not_a_tar.name, not_a_tar.read_bytes())
+
+        downloader.done_callback((str(not_a_tar), pin.sha256))
 
         assert not not_a_tar.exists()
         downloader.success_callback.assert_not_called()
         messagebox_mock.assert_called_once()
 
-    def test_size_mismatch_does_not_install_and_deletes_the_partial(
+    def test_sha256_mismatch_does_not_install_and_deletes_the_archive(
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
@@ -1463,15 +1501,25 @@ class TestPiperRTVoiceDownloader:
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
 
-        archive = tmp_path / "truncated.tar.gz"
-        archive.write_bytes(b"only-part-of-the-archive")
+        archive = _make_tar(
+            tmp_path,
+            "en_US-lessac+RT-medium.tar.gz",
+            {
+                "en_US-lessac+RT-medium.onnx": b"other-model",
+                "en_US-lessac+RT-medium.onnx.json": b"{}",
+            },
+        )
+        _pin(monkeypatch, archive.name, b"the-published-archive")
         voice = _piper_voice(key="en_US-lessac-medium", has_rt_variant=True)
         downloader = PiperRTVoiceDownloader(voice, success_callback=MagicMock())
         downloader.progress_dialog = MagicMock()
 
-        downloader.done_callback((str(archive), archive.stat().st_size + 1000))
+        downloader.done_callback(
+            (str(archive), hashlib.sha256(archive.read_bytes()).hexdigest())
+        )
 
         assert not archive.exists()
+        assert not voices_dir.joinpath("en_US-lessac+RT-medium").exists()
         downloader.success_callback.assert_not_called()
         messagebox_mock.assert_called_once()
 
@@ -1568,6 +1616,7 @@ class TestDownloadWiresProgressDialogToInstall:
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
+        _pin(monkeypatch, "en_US-lessac+RT-medium.tar.gz", body)
         voice = _piper_voice(key="en_US-lessac-medium", has_rt_variant=True)
         downloader = PiperRTVoiceDownloader(voice, success_callback=MagicMock())
 

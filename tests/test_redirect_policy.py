@@ -143,13 +143,18 @@ class TestDownloadsWithoutASha256Check:
                 file, str(tmp_path), MagicMock()
             )
 
+
+class TestFastVariantArchive:
+    """Stays HTTPS-only although its SHA-256 is checked."""
+
     @pytest.mark.parametrize("partial", [b"", b"stale"])
-    def test_a_voice_archive_rejects_a_redirect_to_http(self, serve, tmp_path, partial):
+    def test_a_voice_archive_rejects_a_redirect_to_http(
+        self, serve, tmp_path, monkeypatch, partial
+    ):
+        pin = voice_download.RTArchivePin(len(BODY), BODY_SHA256)
+        monkeypatch.setitem(voice_download.RT_ARCHIVE_PINS, "voice.tar.gz", pin)
         (tmp_path / "voice.tar.gz").write_bytes(partial)
-        responses = [_redirect(HTTP_URL), _ok()]
-        if partial:
-            responses.insert(0, _Response(416, {}))
-        serve(*responses)
+        serve(_redirect(HTTP_URL), _ok())
 
         with pytest.raises(RuntimeError, match="not HTTPS"):
             voice_download.PiperRTVoiceDownloader._do_download_archive(

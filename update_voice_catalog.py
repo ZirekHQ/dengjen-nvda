@@ -15,7 +15,10 @@ PIPER_VOICE_LIST_URL = (
     f"{piper_sources.PIPER_VOICES_REPO_URL}/raw/"
     f"{piper_sources.PIPER_VOICES_REVISION}/voices.json"
 )
-RT_VOICE_LIST_URL = f"{piper_sources.PIPER_RT_REPO_URL}/raw/main/voices.json"
+RT_VOICE_LIST_URL = (
+    f"{piper_sources.PIPER_RT_REPO_URL}/raw/"
+    f"{piper_sources.PIPER_RT_REVISION}/voices.json"
+)
 TARGET_PATH = (
     Path(__file__).parent
     / "addon/synthDrivers/dengjen_neural_voices/data/piper-voices.json"
