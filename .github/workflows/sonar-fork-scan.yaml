@@ -1,8 +1,8 @@
 name: Sonar fork scan
 
-# A job holding SONAR_TOKEN must never execute fork-derived code: it only `tar`-extracts
-# sonar-fork-coverage.yaml's artifact, and overwrites the scan config from main because
-# the fork controls every extracted file.
+# A job holding SONAR_TOKEN must never execute fork-derived code. It clones the PR head
+# afresh so `.git` is the runner's own, takes only coverage.xml from the fork's artifact,
+# and overwrites the scan config with main's.
 
 on:
   workflow_run:
@@ -53,7 +53,7 @@ jobs:
     needs: acknowledge
     runs-on: ubuntu-latest
     permissions:
-      contents: read # checks out main's sonar-project.properties
+      contents: read # checks out the PR head and main's sonar-project.properties
       pull-requests: read # resolve the PR and its current head
       actions: read # needed to find and download the matching coverage run's artifact
       statuses: write # needed to post the real result to the PR's head commit ourselves (see below)
@@ -124,6 +124,18 @@ jobs:
           fi
           echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
 
+      # Never use the artifact's `.git`: the fork writes it, so git must not trust it.
+      # `allow-unsafe-pr-checkout` is safe only while no step executes a file from `workspace/`.
+      - name: Check out the PR head as data
+        if: steps.run.outputs.id != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: workspace
+          fetch-depth: 0
+          persist-credentials: false
+          allow-unsafe-pr-checkout: true
+
       - name: Download coverage workspace
         if: steps.run.outputs.id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -133,13 +145,22 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract workspace (plain tar, not a git operation)
+      - name: Take only the coverage report from the artifact
         if: steps.run.outputs.id != ''
         env:
           ARCHIVE_DIR: ${{ runner.temp }}/sonar-fork-workspace
+          EXTRACT_DIR: ${{ runner.temp }}/sonar-fork-report
         run: |
-          mkdir -p workspace
-          tar -xzf "$ARCHIVE_DIR/workspace.tar.gz" -C workspace
+          mkdir -p "$EXTRACT_DIR"
+          tar -xzf "$ARCHIVE_DIR/workspace.tar.gz" -C "$EXTRACT_DIR" ./coverage.xml
+          if [ ! -f "$EXTRACT_DIR/coverage.xml" ] || [ -L "$EXTRACT_DIR/coverage.xml" ]; then
+            echo "::error::coverage.xml in the artifact is not a regular file."
+            exit 1
+          fi
+          # A symlink in the fork's tree would pull runner files into the analysis.
+          find workspace -path workspace/.git -prune -o -type l -exec rm -f {} +
+          rm -rf workspace/.scannerwork workspace/coverage.xml
+          cp "$EXTRACT_DIR/coverage.xml" workspace/coverage.xml
 
       # Default ref is main, never the fork.
       - name: Check out main's scan config
@@ -154,8 +175,8 @@ jobs:
       - name: Replace the fork's scan config with main's
         if: steps.run.outputs.id != ''
         run: |
-          # rm first: the fork's copy may be a symlink.
-          rm -f workspace/sonar-project.properties
+          # rm first: the fork's copy may be a directory.
+          rm -rf workspace/sonar-project.properties
           cp trusted/sonar-project.properties workspace/sonar-project.properties
 
       # SonarCloud attaches its status to the triggering event's commit (main's tip for both
