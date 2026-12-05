@@ -148,7 +148,8 @@ def install(*, stub_wx: bool = True) -> None:
     # -----------------------------------------------------------------------
 
     _stub_module(
-        "globalVars", appArgs=types.SimpleNamespace(configPath="/tmp/nvda_test_config")
+        "globalVars",
+        appArgs=types.SimpleNamespace(configPath="/tmp/nvda_test_config", secure=False),
     )
 
     def _normalize_language(lang: str) -> str:

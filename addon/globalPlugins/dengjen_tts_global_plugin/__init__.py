@@ -7,6 +7,7 @@ import sys
 import addonHandler
 import core
 import globalPluginHandler
+import globalVars
 import gui
 import languageHandler
 import synthDriverHandler
@@ -59,6 +60,17 @@ def _get_dengjen_synth():
     return None
 
 
+def _disable_in_secure_mode(cls):
+    """Return NVDA's inert base plugin on secure screens, where NVDA runs as SYSTEM.
+
+    The secure flag is read once, when the module is imported.
+    """
+    if globalVars.appArgs.secure:
+        return globalPluginHandler.GlobalPlugin
+    return cls
+
+
+@_disable_in_secure_mode
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     scriptCategory = ADDON_LABEL
 
