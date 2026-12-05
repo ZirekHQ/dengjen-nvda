@@ -61,7 +61,10 @@ def _get_dengjen_synth():
 
 
 def _disable_in_secure_mode(cls):
-    """Return NVDA's inert base plugin on secure screens, where NVDA runs as SYSTEM."""
+    """Return NVDA's inert base plugin on secure screens, where NVDA runs as SYSTEM.
+
+    The secure flag is read once, when the module is imported.
+    """
     if globalVars.appArgs.secure:
         return globalPluginHandler.GlobalPlugin
     return cls
