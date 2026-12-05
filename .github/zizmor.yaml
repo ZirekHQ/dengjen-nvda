@@ -7,7 +7,7 @@ rules:
       - build_addon.yaml
   dangerous-triggers:
     ignore:
-      # The SONAR_TOKEN job only tar-extracts the secretless coverage artifact; see the
+      # The SONAR_TOKEN job reads fork code as data and never executes it; see the
       # header of sonar-fork-scan.yaml.
       - sonar-fork-scan.yaml
   self-repository:
