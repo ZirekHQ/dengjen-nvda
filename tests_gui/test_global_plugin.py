@@ -10,6 +10,7 @@ exercised.
 """
 
 import contextlib
+import importlib
 import sys
 from concurrent.futures import Future
 from types import SimpleNamespace
@@ -64,6 +65,17 @@ class TestMenuLifecycle:
     def test_global_plugin_is_a_real_class(self, plugin_module):
 
         assert isinstance(plugin_module.GlobalPlugin, type)
+
+    def test_secure_screens_get_the_inert_base_plugin(self, plugin_module, monkeypatch):
+        base = plugin_module.globalPluginHandler.GlobalPlugin
+        try:
+            with monkeypatch.context() as secure_screen:
+                secure_screen.setattr(plugin_module.globalVars.appArgs, "secure", True)
+                importlib.reload(plugin_module)
+
+                assert plugin_module.GlobalPlugin is base
+        finally:
+            importlib.reload(plugin_module)
 
     def test_it_appends_the_voice_manager_and_feedback_menu_items(
         self, plugin, nvda_gui
