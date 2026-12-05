@@ -13,8 +13,10 @@ against zirekhq/dengjen-tts's crates/dengjen/models/kokoro/src/{config,
 voice_style}.rs, which is what actually loads this config.json.
 """
 
+import hashlib
 import json
 import shutil
+import uuid
 from pathlib import Path
 
 import addonHandler
@@ -32,9 +34,11 @@ from .download_infra import (
     hosting_url,
     stream_to_file,
 )
+from .kokoro_pins import KOKORO_REVISION, KOKORO_SHA256
 
 DEFAULT_KOKORO_DOWNLOAD_PREFIX = (
-    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main"
+    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX"
+    f"/resolve/{KOKORO_REVISION}"
 )
 KOKORO_MODEL_FILE = (
     "onnx/model.onnx"  # full precision -- quantized variants crash dengjen-tts-grpc.exe
@@ -43,6 +47,16 @@ KOKORO_LOCAL_MODEL_FILENAME = "model.onnx"  # KOKORO_MODEL_FILE's name once down
 KOKORO_VOCAB_FILE = "tokenizer.json"
 KOKORO_VOICE_KEY = "kokoro-multilingual"
 KOKORO_SAMPLE_RATE = 24000
+_STAGING_PREFIX = ".kokoro-install-"
+_KOKORO_METADATA = voice_metadata.VoiceMetadata(
+    model_type="kokoro",
+    name="Kokoro Multilingual",
+    language="en",
+    description=(
+        "Kokoro-82M neural voice, 54 presets across multiple "
+        "languages -- pick one via the Speaker setting."
+    ),
+)
 
 # Verified via the HuggingFace API's model-info siblings listing (54 files
 # under voices/, one per preset). First letter = language (a=American
@@ -118,21 +132,100 @@ def build_kokoro_config(preset_names):
 
 
 def _download_to_file(relative_path, target_path):
-    """Streams straight to disk (never holds a whole asset in memory) -- the
-    full-precision model alone is ~326MB, and 56 files held as bytes
-    simultaneously would be material memory pressure inside NVDA."""
+    """Stream one file to `target_path`, never holding the whole file in memory.
+
+    Delete it and raise RuntimeError when its SHA-256 differs from the pin.
+    """
     prefix = hosting_url("kokoro_download_prefix", DEFAULT_KOKORO_DOWNLOAD_PREFIX)
     url = f"{prefix}/{relative_path}"
     target_path.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
     with follow_redirects(url, relative_path) as response:
         total_size = int(response.getheader("Content-Length", 0))
-        stream_to_file(response, target_path, total_size, lambda _percent: None)
-    if total_size and target_path.stat().st_size != total_size:
-        log.error(
-            f"Downloaded size for {relative_path} does not match the expected size"
+        stream_to_file(
+            response, target_path, total_size, lambda _percent: None, hasher=digest
         )
-        target_path.unlink(missing_ok=True)
-        raise RuntimeError(f"Downloaded size for {relative_path} does not match")
+    _reject_unless_pinned(relative_path, target_path, digest.hexdigest())
+
+
+def _reject_unless_pinned(relative_path, target_path, actual_sha256):
+    expected_sha256 = KOKORO_SHA256[relative_path]
+    if actual_sha256 == expected_sha256:
+        return
+    log.error(
+        f"SHA-256 mismatch for {relative_path}: "
+        f"expected {expected_sha256}, got {actual_sha256}"
+    )
+    target_path.unlink(missing_ok=True)
+    raise RuntimeError(f"SHA-256 mismatch for {relative_path}")
+
+
+def _stage_voice(staged_dir, result):
+    (staged_dir / "voices").mkdir(parents=True)
+    shutil.copy(
+        result[KOKORO_LOCAL_MODEL_FILENAME], staged_dir / KOKORO_LOCAL_MODEL_FILENAME
+    )
+    shutil.copy(result[KOKORO_VOCAB_FILE], staged_dir / KOKORO_VOCAB_FILE)
+    for name in KOKORO_PRESET_NAMES:
+        shutil.copy(result[f"voices/{name}.bin"], staged_dir / "voices" / f"{name}.bin")
+    voice_metadata.write(staged_dir, _KOKORO_METADATA)
+    (staged_dir / "config.json").write_text(
+        json.dumps(build_kokoro_config(KOKORO_PRESET_NAMES)), encoding="utf-8"
+    )
+
+
+def _swap_in(staged_dir, install_dir, backup_dir):
+    """Move `staged_dir` to `install_dir`, restoring the previous one on failure.
+
+    A previous voice that cannot be restored stays in `backup_dir`.
+    """
+    has_previous = install_dir.exists()
+    if has_previous:
+        install_dir.rename(backup_dir)
+    try:
+        staged_dir.rename(install_dir)
+    except OSError:
+        if has_previous:
+            backup_dir.rename(install_dir)
+        raise
+
+
+def _discard(path):
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        log.warning(f"Could not remove {path}", exc_info=True)
+
+
+def _recover_interrupted_install(install_dir, backup_dir):
+    """Restore a stranded backup, then remove what earlier attempts left behind."""
+    if backup_dir.exists() and not install_dir.exists():
+        backup_dir.rename(install_dir)
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    for leftover in backup_dir.parent.glob(f"{_STAGING_PREFIX}*"):
+        _discard(leftover)
+
+
+def _replace_voice(install_dir, result):
+    """Install `result` as `install_dir`.
+
+    The staging and backup folders sit outside the Kokoro voices folder, so voice
+    listing never sees them, but on the same filesystem, so each swap is a rename.
+    """
+    install_dir.parent.mkdir(parents=True, exist_ok=True)
+    work_root = install_dir.parent.parent
+    backup_dir = work_root / ".kokoro-previous"
+    _recover_interrupted_install(install_dir, backup_dir)
+    staged_dir = work_root / f"{_STAGING_PREFIX}{uuid.uuid4().hex}"
+    try:
+        _stage_voice(staged_dir, result)
+        _swap_in(staged_dir, install_dir, backup_dir)
+    finally:
+        _discard(staged_dir)
+    _discard(backup_dir)
 
 
 class KokoroVoiceDownloader(BaseVoiceDownloader):
@@ -190,37 +283,7 @@ class KokoroVoiceDownloader(BaseVoiceDownloader):
     def _install(self, result):
         install_dir = Path(DENGJEN_KOKORO_VOICES_DIR) / KOKORO_VOICE_KEY
         try:
-            (install_dir / "voices").mkdir(parents=True, exist_ok=True)
-
-            shutil.copy(
-                result[KOKORO_LOCAL_MODEL_FILENAME],
-                install_dir / KOKORO_LOCAL_MODEL_FILENAME,
-            )
-            shutil.copy(result[KOKORO_VOCAB_FILE], install_dir / KOKORO_VOCAB_FILE)
-            for name in KOKORO_PRESET_NAMES:
-                shutil.copy(
-                    result[f"voices/{name}.bin"], install_dir / "voices" / f"{name}.bin"
-                )
-
-            # voice_metadata written before config.json: KokoroCatalog.is_installed()
-            # checks only for config.json, so it must be the last thing that lands --
-            # otherwise a metadata-write failure would leave a directory that looks
-            # installed but that voice discovery can never load.
-            voice_metadata.write(
-                install_dir,
-                voice_metadata.VoiceMetadata(
-                    model_type="kokoro",
-                    name="Kokoro Multilingual",
-                    language="en",
-                    description=(
-                        "Kokoro-82M neural voice, 54 presets across multiple "
-                        "languages -- pick one via the Speaker setting."
-                    ),
-                ),
-            )
-            (install_dir / "config.json").write_text(
-                json.dumps(build_kokoro_config(KOKORO_PRESET_NAMES)), encoding="utf-8"
-            )
+            _replace_voice(install_dir, result)
         except OSError as exc:
             log.exception("Failed to install the Kokoro voice", exc_info=True)
             raise VoiceInstallError from exc
