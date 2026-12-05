@@ -195,7 +195,7 @@ class TestDownloaderLifecycle:
 class TestDownloadArchive:
     def _fake_follow_redirects(self, payload, content_length=None):
         @contextmanager
-        def follow_redirects(url, label, headers=None):
+        def follow_redirects(url, label, headers=None, **_kwargs):
             response = MagicMock()
             response.getheader.return_value = str(
                 len(payload) if content_length is None else content_length
@@ -222,7 +222,7 @@ class TestDownloadArchive:
         fake = self._fake_follow_redirects(b"abc")
 
         @contextmanager
-        def recording(url, label, headers=None):
+        def recording(url, label, headers=None, **_kwargs):
             seen.append(url)
             with fake(url, label, headers) as response:
                 yield response

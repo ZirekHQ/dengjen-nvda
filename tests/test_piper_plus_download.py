@@ -124,7 +124,7 @@ class TestDownloadToFileAndCaching:
 
     def _fake_follow_redirects(self, content_length, seen_urls=None):
         @contextmanager
-        def follow_redirects(url, label, headers=None):
+        def follow_redirects(url, label, headers=None, **_kwargs):
             if seen_urls is not None:
                 seen_urls.append(url)
             response = MagicMock()

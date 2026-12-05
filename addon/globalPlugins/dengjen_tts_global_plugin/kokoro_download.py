@@ -140,7 +140,7 @@ def _download_to_file(relative_path, target_path):
     url = f"{prefix}/{relative_path}"
     target_path.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    with follow_redirects(url, relative_path) as response:
+    with follow_redirects(url, relative_path, sha256_checked=True) as response:
         total_size = int(response.getheader("Content-Length", 0))
         stream_to_file(
             response, target_path, total_size, lambda _percent: None, hasher=digest

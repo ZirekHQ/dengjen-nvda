@@ -57,7 +57,7 @@ def _serve(monkeypatch, body, content_length=None):
     seen = []
 
     @contextmanager
-    def follow_redirects(url, label, headers=None):
+    def follow_redirects(url, label, headers=None, **_kwargs):
         seen.append(url)
         response = MagicMock(status=200)
         response.read = io.BytesIO(body).read

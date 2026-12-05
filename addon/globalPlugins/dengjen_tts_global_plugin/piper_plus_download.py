@@ -362,7 +362,7 @@ def _download_to_file(
     on_progress = (
         (lambda _percent: None) if progress_callback is None else progress_callback
     )
-    with follow_redirects(url, label) as response:
+    with follow_redirects(url, label, sha256_checked=True) as response:
         total_size = _parse_content_length(response.getheader("Content-Length", 0))
         stream_to_file(response, target_path, total_size, on_progress)
     _verify_downloaded_file(target_path, label, total_size, expected_sha256)

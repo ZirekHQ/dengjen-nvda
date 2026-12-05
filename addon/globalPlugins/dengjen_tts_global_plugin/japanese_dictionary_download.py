@@ -43,7 +43,7 @@ DICTIONARY_KEY = "japanese-dictionary"
 
 def download_archive(target_path, progress_callback):
     url = hosting_url("japanese_dictionary_url", DEFAULT_DICTIONARY_URL)
-    with follow_redirects(url, ARCHIVE_NAME) as response:
+    with follow_redirects(url, ARCHIVE_NAME, sha256_checked=True) as response:
         total_size = int(response.getheader("Content-Length", 0))
         stream_to_file(response, target_path, total_size, progress_callback)
     if total_size and Path(target_path).stat().st_size != total_size:
