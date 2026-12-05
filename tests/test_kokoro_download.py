@@ -6,8 +6,12 @@ _do_download_file/stream_to_file are exercised by voice_download.py's own
 tests already; these tests cover kokoro_download.py's own logic only.
 """
 
+import hashlib
+import io
 import json
 import os
+import re
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -48,31 +52,60 @@ class TestBuildKokoroConfig:
         assert "zm_yunyang" in KOKORO_PRESET_NAMES
 
 
-class TestDownloadToFile:
-    """_download_to_file streams straight to disk; total_size comes from a
-    real Content-Length header, so a truncated/corrupt download is
-    detectable without a checksum."""
+def _serve(monkeypatch, body, content_length=None):
+    """Answer every request with `body`; return the list of requested URLs."""
+    seen = []
 
-    def _fake_follow_redirects(self, content_length):
-        @contextmanager
-        def follow_redirects(url, label, headers=None):
-            response = MagicMock()
-            response.getheader.return_value = str(content_length)
-            yield response
+    @contextmanager
+    def follow_redirects(url, label, headers=None):
+        seen.append(url)
+        response = MagicMock(status=200)
+        response.read = io.BytesIO(body).read
+        response.getheader.return_value = str(
+            len(body) if content_length is None else content_length
+        )
+        yield response
 
-        return follow_redirects
+    monkeypatch.setattr(kokoro_download, "follow_redirects", follow_redirects)
+    return seen
 
-    def test_raises_and_deletes_the_file_when_the_size_does_not_match(
-        self, tmp_path, monkeypatch
-    ):
-        monkeypatch.setattr(
-            kokoro_download, "follow_redirects", self._fake_follow_redirects(10)
+
+def _pin(monkeypatch, relative_path, content):
+    monkeypatch.setitem(
+        kokoro_download.KOKORO_SHA256,
+        relative_path,
+        hashlib.sha256(content).hexdigest(),
+    )
+
+
+class TestPins:
+    def test_default_prefix_names_a_commit_not_a_branch(self):
+        assert re.fullmatch(r"[0-9a-f]{40}", kokoro_download.KOKORO_REVISION)
+        assert kokoro_download.DEFAULT_KOKORO_DOWNLOAD_PREFIX.endswith(
+            f"/resolve/{kokoro_download.KOKORO_REVISION}"
         )
 
-        def fake_stream_to_file(response, target_file, total_size, progress_callback):
-            Path(target_file).write_bytes(b"short")
+    def test_every_downloaded_file_has_a_sha256_and_nothing_else_does(self):
+        expected = {"onnx/model.onnx", "tokenizer.json"} | {
+            f"voices/{name}.bin" for name in KOKORO_PRESET_NAMES
+        }
 
-        monkeypatch.setattr(kokoro_download, "stream_to_file", fake_stream_to_file)
+        assert set(kokoro_download.KOKORO_SHA256) == expected
+        for digest in kokoro_download.KOKORO_SHA256.values():
+            assert re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
+class TestDownloadToFile:
+    @pytest.mark.parametrize(
+        ("body", "content_length"),
+        [(b"other", None), (b"short", 10), (b"other", 0)],
+        ids=["same-length", "truncated", "no-content-length"],
+    )
+    def test_rejects_and_deletes_content_that_differs_from_the_pin(
+        self, tmp_path, monkeypatch, body, content_length
+    ):
+        _pin(monkeypatch, "onnx/model.onnx", b"exact")
+        _serve(monkeypatch, body, content_length)
         target = tmp_path / "model.onnx"
 
         with pytest.raises(RuntimeError):
@@ -80,36 +113,45 @@ class TestDownloadToFile:
 
         assert not target.exists()
 
-    def test_keeps_the_file_when_the_size_matches(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            kokoro_download, "follow_redirects", self._fake_follow_redirects(5)
-        )
-
-        def fake_stream_to_file(response, target_file, total_size, progress_callback):
-            Path(target_file).write_bytes(b"exact")
-
-        monkeypatch.setattr(kokoro_download, "stream_to_file", fake_stream_to_file)
+    def test_keeps_content_that_matches_the_pin(self, tmp_path, monkeypatch):
+        _pin(monkeypatch, "onnx/model.onnx", b"exact")
+        _serve(monkeypatch, b"exact")
         target = tmp_path / "model.onnx"
 
         kokoro_download._download_to_file("onnx/model.onnx", target)
 
         assert target.read_bytes() == b"exact"
 
+    def test_a_mirror_is_held_to_the_same_pin(
+        self, tmp_path, monkeypatch, hosting_overrides
+    ):
+        hosting_overrides["kokoro_download_prefix"] = "https://mirror.example/kokoro"
+        _serve(monkeypatch, b"mirror copy")
+
+        with pytest.raises(RuntimeError):
+            kokoro_download._download_to_file("tokenizer.json", tmp_path / "t.json")
+
+    def test_a_tampered_file_stops_the_download_work(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(kokoro_download, "DENGJEN_KOKORO_VOICES_DIR", str(tmp_path))
+        _serve(monkeypatch, b"tampered")
+        downloader = KokoroVoiceDownloader(success_callback=lambda: None)
+        downloader.download_dir = str(tmp_path / "downloads")
+        downloader.progress_dialog = MagicMock()
+
+        with ThreadPoolExecutor() as pool:
+            future = pool.submit(downloader._download_work)
+        downloader._install = MagicMock()
+        downloader._done_callback_wrapper(downloader.done_callback, future)
+
+        assert isinstance(future.exception(), RuntimeError)
+        downloader._install.assert_not_called()
+
 
 class TestDownloadToFileHosting:
     def _capture_url(self, monkeypatch):
-        seen = []
-
-        @contextmanager
-        def follow_redirects(url, label, headers=None):
-            seen.append(url)
-            response = MagicMock()
-            response.getheader.return_value = "0"
-            yield response
-
-        monkeypatch.setattr(kokoro_download, "follow_redirects", follow_redirects)
-        monkeypatch.setattr(kokoro_download, "stream_to_file", lambda *args: None)
-        return seen
+        _pin(monkeypatch, "tokenizer.json", b"x")
+        _pin(monkeypatch, "voices/af_heart.bin", b"x")
+        return _serve(monkeypatch, b"x")
 
     def test_uses_the_default_prefix_when_unset(
         self, tmp_path, monkeypatch, hosting_overrides
@@ -199,6 +241,157 @@ class TestKokoroVoiceDownloaderInstall:
 
         install_dir = tmp_path / "kokoro-multilingual"
         assert not (install_dir / "config.json").exists()
+
+
+def _fake_download(tmp_path):
+    names = ["model.onnx", "tokenizer.json"] + [
+        f"voices/{name}.bin" for name in KOKORO_PRESET_NAMES
+    ]
+    result = {}
+    for name in names:
+        path = tmp_path / "downloaded" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"new")
+        result[name] = path
+    return result
+
+
+def _disk_full(*args, **kwargs):
+    raise OSError("disk full")
+
+
+class TestStagedInstall:
+    @pytest.fixture
+    def voices_dir(self, tmp_path, monkeypatch):
+        directory = tmp_path / "voices" / "kokoro"
+        monkeypatch.setattr(
+            kokoro_download, "DENGJEN_KOKORO_VOICES_DIR", str(directory)
+        )
+        return directory
+
+    def _install(self, tmp_path):
+        KokoroVoiceDownloader(success_callback=lambda: None)._install(
+            _fake_download(tmp_path)
+        )
+
+    def _previous_install(self, voices_dir):
+        install_dir = voices_dir / "kokoro-multilingual"
+        install_dir.mkdir(parents=True)
+        (install_dir / "model.onnx").write_bytes(b"old")
+        (install_dir / "stale.bin").write_bytes(b"old")
+        return install_dir
+
+    def _fail_at(self, monkeypatch, step):
+        real_write_text = Path.write_text
+
+        def write_text(path, *args, **kwargs):
+            if path.name == "config.json":
+                _disk_full()
+            return real_write_text(path, *args, **kwargs)
+
+        targets = {
+            "copy": (kokoro_download.shutil, "copy", _disk_full),
+            "metadata": (kokoro_download.voice_metadata, "write", _disk_full),
+            "config": (Path, "write_text", write_text),
+        }
+        monkeypatch.setattr(*targets[step])
+
+    @pytest.mark.parametrize("step", ["copy", "metadata", "config"])
+    def test_a_failed_step_leaves_no_voice_folder(
+        self, tmp_path, monkeypatch, voices_dir, step
+    ):
+        self._fail_at(monkeypatch, step)
+
+        with pytest.raises(kokoro_download.VoiceInstallError):
+            self._install(tmp_path)
+
+        assert [p for p in voices_dir.parent.rglob("*") if p.is_file()] == []
+        assert not (voices_dir / "kokoro-multilingual").exists()
+
+    def test_a_failed_reinstall_keeps_the_previous_voice(
+        self, tmp_path, monkeypatch, voices_dir
+    ):
+        install_dir = self._previous_install(voices_dir)
+        self._fail_at(monkeypatch, "config")
+
+        with pytest.raises(kokoro_download.VoiceInstallError):
+            self._install(tmp_path)
+
+        assert (install_dir / "model.onnx").read_bytes() == b"old"
+
+    def test_a_failed_swap_restores_the_previous_voice(
+        self, tmp_path, monkeypatch, voices_dir
+    ):
+        install_dir = self._previous_install(voices_dir)
+        real_rename = Path.rename
+
+        def rename(path, target):
+            if path.name.startswith(".kokoro-install-"):
+                _disk_full()
+            return real_rename(path, target)
+
+        monkeypatch.setattr(Path, "rename", rename)
+
+        with pytest.raises(kokoro_download.VoiceInstallError):
+            self._install(tmp_path)
+
+        assert (install_dir / "model.onnx").read_bytes() == b"old"
+
+    def test_a_failed_restore_keeps_the_only_copy(
+        self, tmp_path, monkeypatch, voices_dir
+    ):
+        install_dir = self._previous_install(voices_dir)
+        real_rename = Path.rename
+
+        def rename(path, target):
+            if Path(target) == install_dir:
+                _disk_full()
+            return real_rename(path, target)
+
+        monkeypatch.setattr(Path, "rename", rename)
+
+        with pytest.raises(kokoro_download.VoiceInstallError):
+            self._install(tmp_path)
+
+        backup = voices_dir.parent / ".kokoro-previous"
+        assert (backup / "model.onnx").read_bytes() == b"old"
+
+    def test_a_retry_restores_a_voice_stranded_by_a_crash(
+        self, tmp_path, monkeypatch, voices_dir
+    ):
+        install_dir = self._previous_install(voices_dir)
+        install_dir.rename(voices_dir.parent / ".kokoro-previous")
+        self._fail_at(monkeypatch, "copy")
+
+        with pytest.raises(kokoro_download.VoiceInstallError):
+            self._install(tmp_path)
+
+        assert (install_dir / "model.onnx").read_bytes() == b"old"
+
+    def test_leftovers_of_an_interrupted_install_are_removed(
+        self, tmp_path, voices_dir
+    ):
+        self._previous_install(voices_dir)
+        for name in (".kokoro-install-dead", ".kokoro-previous"):
+            leftover = voices_dir.parent / name
+            leftover.mkdir()
+            (leftover / "model.onnx").write_bytes(b"dead")
+
+        self._install(tmp_path)
+
+        assert [p.name for p in voices_dir.parent.iterdir()] == ["kokoro"]
+
+    def test_a_reinstall_replaces_the_previous_voice_and_cleans_up(
+        self, tmp_path, voices_dir
+    ):
+        install_dir = self._previous_install(voices_dir)
+
+        self._install(tmp_path)
+
+        assert (install_dir / "model.onnx").read_bytes() == b"new"
+        assert not (install_dir / "stale.bin").exists()
+        assert [p.name for p in voices_dir.parent.iterdir()] == ["kokoro"]
+        assert [p.name for p in voices_dir.iterdir()] == ["kokoro-multilingual"]
 
 
 class TestKokoroCatalog:

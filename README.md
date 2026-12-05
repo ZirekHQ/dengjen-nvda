@@ -121,7 +121,7 @@ By default the voice manager downloads voice catalogues and files from Hugging F
 | `piper_download_prefix` | Base URL of Piper voice files | each `file_path` from the catalogue under this prefix |
 | `rt_list_url` | Fast variant catalogue URL | `voices.json` |
 | `rt_download_prefix` | Base URL of fast variant archives | `<voice key>.tar.gz` |
-| `kokoro_download_prefix` | Base URL of Kokoro files | `onnx/model.onnx`, `tokenizer.json`, `voices/<preset>.bin` |
+| `kokoro_download_prefix` | Base URL of Kokoro files | `onnx/model.onnx`, `tokenizer.json`, `voices/<preset>.bin`, byte for byte from the revision named in `kokoro_pins.py` (each SHA-256 is checked) |
 | `japanese_dictionary_url` | Full URL of the Japanese dictionary archive | `naist-jdic-jpreprocess.tar.gz` from the jpreprocess v0.15.0 release, byte for byte (its size and SHA-256 are checked) |
 
 Only `https://` URLs are accepted. Any other value is ignored, with a warning in NVDA's log. After saving `nvda.ini`, start NVDA again and click `Refresh voices list` so the catalogue is fetched from the mirror.
