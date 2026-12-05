@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 from concurrent.futures import Future
@@ -1309,7 +1310,7 @@ class TestRTSourcesArePinned:
         for name, pin in voice_download.RT_ARCHIVE_PINS.items():
             assert name.endswith(".tar.gz")
             assert pin.size > 0
-            assert len(pin.sha256) == 64
+            assert re.fullmatch("[0-9a-f]{64}", pin.sha256)
 
 
 class TestPiperRTVoiceDownloader:

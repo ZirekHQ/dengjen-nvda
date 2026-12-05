@@ -39,6 +39,10 @@ https://huggingface.co/rhasspy/piper-voices[rhasspy/piper-voices]' own
 https://huggingface.co/datasets/mush42/piper-rt[mush42/piper-rt]: a voice
 is flagged `has_rt_variant` when its base name appears in the RT dataset.
 
+The variant list and archives come from the revision in `PIPER_RT_REVISION`
+(`piper_sources.py`). An archive installs only when its size and SHA-256 match
+its entry in `rt_pins.py`, so moving the revision means re-pinning that file.
+
 `update_voice_catalog.py` refreshes the bundled offline snapshot at
 `addon/synthDrivers/dengjen_neural_voices/data/piper-voices.json` before
 each release; at runtime the add-on caches its own copy under
