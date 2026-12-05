@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from enum import Enum, auto
 from fnmatch import fnmatch
-from hashlib import md5
+from hashlib import md5, sha256
 
 import addonHandler
 from languageHandler import normalizeLanguage
@@ -21,7 +21,6 @@ from . import DENGJEN_VOICES_DIR, DengjenGrpcBackend, DengjenTextToSpeechSystem,
 from .download_infra import (
     BaseVoiceDownloader,
     VoiceInstallError,
-    archive_total_size,
     follow_redirects,
     get_with_cert_fallback,
     hosting_url,
@@ -30,9 +29,11 @@ from .download_infra import (
 )
 from .piper_sources import (
     PIPER_RT_REPO_URL,
+    PIPER_RT_REVISION,
     PIPER_VOICES_REPO_URL,
     PIPER_VOICES_REVISION,
 )
+from .rt_pins import RT_ARCHIVE_PINS, RTArchivePin
 
 with helpers.import_bundled_library():
     from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -51,8 +52,8 @@ PIPER_VOICES_JSON_LOCAL_CACHE = os.path.join(
 # Snapshot refreshed by update_voice_catalog.py before each release; lets
 # get_available_voices() serve a catalog offline on first run.
 BUNDLED_PIPER_VOICES_JSON = os.path.join(helpers.DATA_DIRECTORY, "piper-voices.json")
-DEFAULT_RT_LIST_URL = f"{PIPER_RT_REPO_URL}/raw/main/voices.json"
-DEFAULT_RT_DOWNLOAD_PREFIX = f"{PIPER_RT_REPO_URL}/resolve/main"
+DEFAULT_RT_LIST_URL = f"{PIPER_RT_REPO_URL}/raw/{PIPER_RT_REVISION}/voices.json"
+DEFAULT_RT_DOWNLOAD_PREFIX = f"{PIPER_RT_REPO_URL}/resolve/{PIPER_RT_REVISION}"
 
 VOICE_INFO_REGEX = re.compile(
     r"(?P<language>[a-z]+(_|-)?([a-z]+)?)(-|_)"
@@ -292,6 +293,13 @@ class PiperVoiceDownloader(BaseVoiceDownloader):
             raise VoiceInstallError
 
 
+def _pin_for(archive_name) -> RTArchivePin:
+    pin = RT_ARCHIVE_PINS.get(archive_name)
+    if pin is None:
+        raise RuntimeError(f"No pin for archive {archive_name}")
+    return pin
+
+
 class PiperRTVoiceDownloader(BaseVoiceDownloader):
     def __init__(self, voice: PiperVoice, success_callback):
         self.rt_download_url = voice.get_rt_variant_download_url()
@@ -337,48 +345,34 @@ class PiperRTVoiceDownloader(BaseVoiceDownloader):
     def _do_download_archive(
         cls, download_url, voice_name, download_dir, progress_callback
     ):
+        pin = _pin_for(voice_name)
         target_file = os.path.join(download_dir, voice_name)
-        resume_offset = resumable_partial_size(target_file, expected_size=0)
+        resume_offset = resumable_partial_size(target_file, pin.size)
         headers = {"Range": f"bytes={resume_offset}-"} if resume_offset else None
 
-        try:
-            with follow_redirects(
-                download_url, voice_name, headers=headers
-            ) as response:
-                expected_size = archive_total_size(response)
-                stream_to_file(
-                    response,
-                    target_file,
-                    expected_size,
-                    progress_callback,
-                    resume_offset=resume_offset,
-                )
-        except RuntimeError as exc:
-            # expected_size is unknown ahead of time, so a stale, already-
-            # complete leftover looks resumable and its Range request lands
-            # past EOF (416); discard it and restart once from scratch.
-            if not resume_offset or "(status 416)" not in str(exc):
-                raise
-            Path(target_file).unlink(missing_ok=True)
-            with follow_redirects(download_url, voice_name) as response:
-                expected_size = archive_total_size(response)
-                stream_to_file(response, target_file, expected_size, progress_callback)
+        hasher = sha256()
+        with follow_redirects(download_url, voice_name, headers=headers) as response:
+            stream_to_file(
+                response,
+                target_file,
+                pin.size,
+                progress_callback,
+                hasher,
+                resume_offset=resume_offset,
+            )
 
-        return target_file, expected_size
+        return target_file, hasher.hexdigest()
 
     def _install(self, result):
-        target_file, expected_size = result
-        if expected_size and os.path.getsize(target_file) != expected_size:
-            log.error("Downloaded archive size does not match the expected size")
+        target_file, digest = result
+        if digest != _pin_for(os.path.basename(target_file)).sha256:
+            log.error("Downloaded archive does not match its pinned SHA-256")
             Path(target_file).unlink(missing_ok=True)
             raise VoiceInstallError
         try:
             install_voice_from_tar_archive(target_file, DENGJEN_VOICES_DIR)
         except Exception:
             log.exception("Failed to extract voice archive", exc_info=True)
-            # Otherwise a Range request on the next attempt would land past
-            # EOF and get a 416 forever, since this archive has no known
-            # expected_size to catch it as stale beforehand.
             Path(target_file).unlink(missing_ok=True)
             raise VoiceInstallError
 
