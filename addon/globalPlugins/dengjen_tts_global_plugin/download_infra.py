@@ -115,18 +115,30 @@ def _yield_response_with_cert_fallback(method, url, headers=None, **kwargs):
         yield response
 
 
-@contextmanager
-def follow_redirects(url, label, headers=None):
+def _redirect_target(url, response, label, sha256_checked):
+    location = response.getheader("Location")
+    if not location:
+        raise ValueError("Redirect without Location header.")
+    target = urllib.parse.urljoin(url, location)
+    if sha256_checked or urllib.parse.urlparse(target).scheme == "https":
+        return target
+    raise RuntimeError(f"Redirect while downloading {label} is not HTTPS")
 
+
+@contextmanager
+def follow_redirects(url, label, headers=None, *, sha256_checked=False):
+    """Yield the final response for `url`.
+
+    A redirect that is not HTTPS raises RuntimeError unless `sha256_checked` is
+    true. Pass it only when the caller rejects a file whose SHA-256 differs from
+    its pin.
+    """
     for _redirect in range(REDIRECT_LIMIT):
         with _yield_response_with_cert_fallback(
             "GET", url, headers=headers
         ) as response:
             if response.status in REDIRECT_STATUSES:
-                location = response.getheader("Location")
-                if not location:
-                    raise ValueError("Redirect without Location header.")
-                url = urllib.parse.urljoin(url, location)
+                url = _redirect_target(url, response, label, sha256_checked)
                 continue
 
             if response.status not in (200, 206):
