@@ -10,6 +10,11 @@ rules:
       # The SONAR_TOKEN job reads fork code as data and never executes it; see the
       # header of sonar-fork-scan.yaml.
       - sonar-fork-scan.yaml
+  unsafe-checkout:
+    ignore:
+      # SonarCloud needs the PR's sources. Safe only while no step in this job executes a
+      # file from `workspace/`.
+      - sonar-fork-scan.yaml
   self-repository:
     ignore:
       # actionlint rejects the `$/` form (rhysd/actionlint#711); drop these
