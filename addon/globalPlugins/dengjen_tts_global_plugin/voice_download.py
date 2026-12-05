@@ -47,7 +47,8 @@ DEFAULT_PIPER_DOWNLOAD_PREFIX = (
 )
 PIPER_SAMPLES_URL_PREFIX = "https://rhasspy.github.io/piper-samples/samples"
 PIPER_VOICES_JSON_LOCAL_CACHE = os.path.join(
-    DENGJEN_VOICES_DIR, f"piper-voices-{PIPER_VOICES_REVISION[:12]}.json"
+    DENGJEN_VOICES_DIR,
+    f"piper-voices-{PIPER_VOICES_REVISION[:12]}-{PIPER_RT_REVISION[:12]}.json",
 )
 # Snapshot refreshed by update_voice_catalog.py before each release; lets
 # get_available_voices() serve a catalog offline on first run.
