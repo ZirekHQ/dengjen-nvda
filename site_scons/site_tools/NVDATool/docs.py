@@ -8,6 +8,10 @@ import markdown
 from .typings import AddonInfo
 
 _CHARACTER_ENTITY = re.compile(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
+_URL_ATTRIBUTE = re.compile(r'\b(?:href|src)="([^"]*)"')
+_SCHEME = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*):")
+_CONTROL_OR_SPACE = re.compile(r"[\x00-\x20]")
+_SAFE_SCHEMES = frozenset({"http", "https", "mailto"})
 
 
 # Extensions that use htmlStash for their own output, such as fenced_code, fail here too.
@@ -18,7 +22,18 @@ def _render_without_raw_html(source: Path, text: str, extensions: list[str]) -> 
     markup = [block for block in stashed if not _CHARACTER_ENTITY.fullmatch(block)]
     if markup:
         raise ValueError(f"Raw HTML in {source}: {markup[0]!r}")
+    unsafe = _first_unsafe_url(rendered)
+    if unsafe:
+        raise ValueError(f"Unsafe URL in {source}: {unsafe!r}")
     return rendered
+
+
+def _first_unsafe_url(rendered: str) -> str | None:
+    for raw in map(html.unescape, _URL_ATTRIBUTE.findall(rendered)):
+        scheme = _SCHEME.match(_CONTROL_OR_SPACE.sub("", raw))
+        if scheme and scheme[1].lower() not in _SAFE_SCHEMES:
+            return raw
+    return None
 
 
 def md2html(

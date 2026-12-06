@@ -69,6 +69,40 @@ def test_character_entities_are_not_raw_html(docs, tmp_path):
     assert "Page&nbsp;suivante &copy; &#233; &#xE9;" in html
 
 
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "[x](javascript:alert(1))",
+        "[x](JavaScript:alert(1))",
+        "[x](jav&#x09;ascript:alert(1))",
+        "[x](data:text/html,a)",
+        "[x](vbscript:a)",
+        "![x](javascript:a)",
+        "[x][ref]\n\n[ref]: javascript:alert(1)",
+    ],
+)
+def test_links_with_a_script_scheme_stop_the_build(docs, tmp_path, markdown):
+    with pytest.raises(ValueError, match="Unsafe URL"):
+        build(docs, tmp_path, f"# Title\n\n{markdown}\n")
+    assert not (tmp_path / "readme.html").exists()
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://example.com/a?b=1&c=2",
+        "http://example.com",
+        "mailto:a@b.c",
+        "#section",
+        "page.html",
+    ],
+)
+def test_web_mail_and_relative_links_still_build(docs, tmp_path, target):
+    assert f'href="{target.replace("&", "&amp;")}"' in build(
+        docs, tmp_path, f"[x]({target})\n"
+    )
+
+
 def test_the_translated_title_is_escaped(docs, tmp_path):
     html = build(docs, tmp_path, "# Title\n", summary="</title><script>x</script>")
     assert "<script>" not in html
