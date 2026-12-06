@@ -48,7 +48,7 @@ pytest                    # the stub-based suite -- runs anywhere, incl. Linux
 pytest tests_contract/    # real dengjen-tts-grpc.exe   (Windows only)
 pytest tests_gui/         # real wxPython               (Windows only)
 pytest tests_e2e/ -v      # real NVDA, install to speech (Windows CI only)
-uv run --isolated --group codegen --with-requirements requirements-test.txt pytest tests_codegen  # real protoc
+uv run --isolated --no-build --group codegen --with-requirements requirements-test.txt pytest tests_codegen  # real protoc
 ```
 
 Five trees, because the process-wide fakes they need are mutually exclusive:

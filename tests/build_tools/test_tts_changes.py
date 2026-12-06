@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 import update_dengjen_tts as updater
@@ -268,6 +270,27 @@ def test_rule074_locked_stale_file_stays_on_record(install, monkeypatch):
             install.fetch()
     install.fetch()
     assert "new.dll" not in install.tree()
+
+
+def test_rule074_stale_file_already_gone_does_not_stop_fetch(install, monkeypatch):
+    installed_then_upgraded(install)
+    unlink = type(install.bin).unlink
+
+    def gone_first(path, *args, **kwargs):
+        if path.name == DLL:
+            unlink(path)
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(install.bin), "unlink", gone_first)
+    install.fetch()
+    assert DLL not in install.tree()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs case-insensitive names")
+def test_rule074_stale_names_differing_only_in_case_are_deleted_once(install):
+    installed_then_upgraded(install, marker_extra=(DLL.upper(),))
+    install.fetch()
+    assert DLL not in install.tree()
 
 
 def test_rule074_skip_records_the_files_of_a_one_line_marker(install):

@@ -4,7 +4,7 @@ Stubs reject a runtime older than the code that generated them, so grpcio-tools 
 moves together with the vendored protobuf and grpcio. Run from the repository root.
 
 Usage:
-    uv run --isolated --group codegen python update_grpc_protos.py
+    uv run --isolated --no-build --group codegen python update_grpc_protos.py
 """
 
 import contextlib
@@ -132,12 +132,26 @@ def _restore_file(name: str, backup: Path, staging: Path, target: Path) -> None:
         (target / name).unlink()
 
 
+def _keep(backup: Path, kept: Path, cause: BaseException) -> None:
+    try:
+        backup.replace(kept)
+    except OSError as failure:
+        cause.add_note(f"Previous stubs not kept: {failure}.")
+    else:
+        cause.add_note(f"Previous stubs are in {kept}.")
+
+
 def _restore(backup: Path, staging: Path, target: Path, cause: BaseException) -> None:
+    complete = True
     for name in PUBLISHED:
         try:
             _restore_file(name, backup, staging, target)
         except OSError as failure:
+            complete = False
             cause.add_note(f"Not restored: {name} ({failure}). Check `git status`.")
+    if not complete:
+        # Moved out of staging, which is deleted on the way out.
+        _keep(backup, staging.with_name(f"{staging.name}-previous"), cause)
 
 
 # A caught failure restores every file it can. A killed process or a second

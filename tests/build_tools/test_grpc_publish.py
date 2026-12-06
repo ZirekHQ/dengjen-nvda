@@ -124,7 +124,7 @@ def break_restore(monkeypatch, name, error):
     real = Path.replace
 
     def replace(self, target):
-        if self.parent.name == "previous" and self.name == name:
+        if self.name == name and "previous" in (self.name, self.parent.name):
             raise error
         return real(self, target)
 
@@ -152,12 +152,29 @@ def test_rule077_a_failed_restore_still_restores_the_rest_and_keeps_the_error(
     with pytest.raises(KeyboardInterrupt) as raised:
         protos.main()
     assert raised.value is error
-    [note] = error.__notes__
-    assert PROTO in note and "locked" in note
+    failure_note, kept_note = error.__notes__
+    assert PROTO in failure_note
+    assert "locked" in failure_note
     assert (repo.proto_dir / PROTO).read_bytes() == NEW_PROTO
     for name in (PB2, PYI, GRPC):
         assert (repo.proto_dir / name).read_bytes() == OLD_FILES[name]
-    assert not list(repo.root.glob(".staging-*"))
+    [kept] = repo.root.glob(".staging-*")
+    assert kept.name in kept_note
+    assert (kept / PROTO).read_bytes() == OLD_FILES[PROTO]
+
+
+def test_rule077_backups_that_cannot_be_kept_do_not_replace_the_publish_error(
+    repo, monkeypatch
+):
+    arrange(repo)
+    error = KeyboardInterrupt()
+    break_swap(repo, monkeypatch, GRPC, error)
+    break_restore(monkeypatch, PROTO, PermissionError("locked"))
+    break_restore(monkeypatch, "previous", PermissionError("held"))
+    with pytest.raises(KeyboardInterrupt) as raised:
+        protos.main()
+    assert raised.value is error
+    assert "held" in error.__notes__[-1]
 
 
 def test_rule077_cleanup_failure_after_a_publish_is_reported_not_raised(

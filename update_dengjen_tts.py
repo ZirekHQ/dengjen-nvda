@@ -227,7 +227,8 @@ def _replace(
     # An interrupted run must leave every file it may have written on record.
     _write_marker(pending, pin.stamp, pin.binaries | recorded)
     for path in stale:
-        path.unlink()
+        # Two recorded names differing only in case are one file on Windows.
+        path.unlink(missing_ok=True)
     _install(entries, bin_dir)
 
 

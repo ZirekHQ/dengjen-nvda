@@ -102,7 +102,7 @@ jobs:
 
       # Needs the real protoc from the codegen group, which the pip environment lacks.
       - name: Run stub generation tests
-        run: uv run --isolated --group codegen --with-requirements requirements-test.txt pytest tests_codegen -v
+        run: uv run --isolated --no-build --group codegen --with-requirements requirements-test.txt pytest tests_codegen -v
 
       # Separate from `pytest` above (testpaths=tests excludes this already):
       # tests_contract/'s conftest.py imports the real grpc package, incompatible

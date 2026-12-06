@@ -59,7 +59,7 @@ jobs:
 
       - name: Regenerate the gRPC stubs
         if: steps.pin.outputs.changed == 'true'
-        run: uv run --isolated --group codegen python update_grpc_protos.py
+        run: uv run --isolated --no-build --group codegen python update_grpc_protos.py
 
       - name: Create automation app token
         if: steps.pin.outputs.changed == 'true'

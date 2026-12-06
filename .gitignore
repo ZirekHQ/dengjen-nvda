@@ -30,7 +30,7 @@ addon/synthDrivers/dengjen_neural_voices/bin/.dengjen-tts-fetched.tmp
 addon/synthDrivers/dengjen_neural_voices/bin/.dengjen-tts-fetched.pending.tmp
 addon/synthDrivers/dengjen_neural_voices/bin/NOTICES/COPYING - dengjen-tts-grpc
 
-# Left behind when update_grpc_protos.py is killed or cannot clean up
+# Left behind when update_grpc_protos.py is killed or cannot clean up or restore
 /.staging-*/
 
 # Installed by vendor_libs.py fetch from uv.lock
