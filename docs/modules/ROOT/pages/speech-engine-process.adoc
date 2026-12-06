@@ -10,12 +10,14 @@ It implements the `TTSBackend` port described in xref:speech-pipeline.adoc[Speec
 The executable is not committed. `bin/dengjen-tts-grpc.exe` is fetched from a release of
 `ZirekHQ/dengjen` whose tag starts with `grpc-release-v`.
 
-* `dengjen-tts.lock` pins the release `version` and the `sha256` of its zip. `python
-update_dengjen_tts.py fetch` installs exactly that release, refusing a zip whose hash differs
-from the pin, and skips the download when the pinned version is already installed.
+* `dengjen-tts.lock` pins the release `version`, the `sha256` of its zip, the sha256 of the
+`.proto` the stubs come from (`proto =`) and the sha256 of each installed file (`file =`).
+* `python update_dengjen_tts.py fetch` installs exactly that release. It refuses a zip or an entry
+whose hash differs from the pin, and a `.dll` or `.exe` in `bin/` that it did not install. It
+skips the download only when every installed file still matches the lock.
 * `python update_dengjen_tts.py bump [VERSION]` re-pins to `VERSION`, or to the latest stable
 release when omitted. It downloads the Windows x64 zip, checks it against the sha256 digest the
-release publishes, and writes the version and hash to the lock file.
+release publishes, and writes the version and all hashes to the lock file.
 * The `update-dengjen-tts.yaml` workflow runs `bump` daily at 06:17 UTC, on a `dengjen-tts-release`
 repository dispatch (optional payload `{"version": "MAJOR.MINOR.PATCH"}`), and on manual dispatch. It
 opens a pull request, and leaves a version alone when its branch already has a pull request, whether
@@ -32,6 +34,10 @@ the proto file `crates/frontends/grpc/proto/dengjen_grpc.proto` in the release p
 ----
 uv run --isolated --group codegen python update_grpc_protos.py
 ----
+
+The script stops when the downloaded `.proto` does not match the `proto =` line, so a lock without
+that line needs `bump` first. It replaces all the stubs or none when it catches an error. After a
+killed run, restore the folder with `git restore`.
 
 `grpcio-tools`, the vendored `protobuf` and `grpcio` are all pinned in `uv.lock`. Generated stubs
 reject a runtime older than the one that generated them, so the three move together. Linting

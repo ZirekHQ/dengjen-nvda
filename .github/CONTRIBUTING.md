@@ -48,9 +48,10 @@ pytest                    # the stub-based suite -- runs anywhere, incl. Linux
 pytest tests_contract/    # real dengjen-tts-grpc.exe   (Windows only)
 pytest tests_gui/         # real wxPython               (Windows only)
 pytest tests_e2e/ -v      # real NVDA, install to speech (Windows CI only)
+uv run --isolated --group codegen --with-requirements requirements-test.txt pytest tests_codegen  # real protoc
 ```
 
-Four trees, because the process-wide fakes they need are mutually exclusive:
+Five trees, because the process-wide fakes they need are mutually exclusive:
 
 | Tree | Fakes | Real | Runs on |
 | --- | --- | --- | --- |
@@ -58,6 +59,7 @@ Four trees, because the process-wide fakes they need are mutually exclusive:
 | `tests_contract/` | nothing — avoids NVDA entirely | `grpc`, `dengjen-tts-grpc.exe` | Windows |
 | `tests_gui/` | NVDA | `wxPython` | Windows |
 | `tests_e2e/` | nothing | a full NVDA install, driven end to end | Windows CI only |
+| `tests_codegen/` | the release download | `grpc_tools.protoc` | Linux + Windows |
 
 `tests/conftest.py` installs a stub `wx` into `sys.modules` for the whole process, so a test needing real wx cannot live there — hence `tests_gui/`. Same reason `tests_contract/` is separate: it needs the real `grpc` that `tests/` mocks. `pytest.ini`'s `testpaths = tests` keeps the Windows-only trees out of a bare `pytest`, and their test modules self-skip on other platforms, so a Linux `pytest` is always green.
 
