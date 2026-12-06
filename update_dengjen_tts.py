@@ -108,7 +108,7 @@ def _is_engine_entry(name: str) -> bool:
 
 
 def _is_lockable(names: list[str]) -> bool:
-    """Whether every name survives a lock round trip and names its own Windows file."""
+    """Whether every name survives a lock round trip and none collide on Windows."""
     intact = all(name.isprintable() and name == name.strip() for name in names)
     return intact and len({name.casefold() for name in names}) == len(names)
 
@@ -270,7 +270,7 @@ def _is_stable_grpc(release: dict) -> bool:
     )
 
 
-# A named version is taken as published, draft or pre-release included.
+# A named version skips the stable filter, so a pre-release can be pinned.
 def fetch_release(version: str | None) -> dict:
     """Return the release tagged `version`, or the first listed stable grpc release."""
     base = f"https://api.github.com/repos/{REPO}/releases"

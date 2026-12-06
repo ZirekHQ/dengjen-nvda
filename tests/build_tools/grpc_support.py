@@ -1,7 +1,6 @@
 import hashlib
 import importlib.util
 import os
-import re
 import subprocess
 from pathlib import Path
 
@@ -139,11 +138,8 @@ def committed(name):
     return repo_file(name).replace(b"\r\n", b"\n")
 
 
-def committed_grpc_stub(tools_version="1.85.4"):
-    line = f"GRPC_GENERATED_VERSION = '{tools_version}'".encode()
-    stub, count = re.subn(rb"GRPC_GENERATED_VERSION = '[\d.]+'", line, committed(GRPC))
-    assert count == 1
-    return stub.replace(b"\n", os.linesep.encode())
+def committed_grpc_stub():
+    return committed(GRPC).replace(b"\n", os.linesep.encode())
 
 
 class RealRepo:
