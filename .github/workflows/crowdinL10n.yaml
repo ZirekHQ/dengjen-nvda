@@ -20,9 +20,9 @@ env:
 jobs:
   crowdinSync:
     runs-on: windows-2025
+    # Publishing uses the app token, so the workflow token only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - name: Random startup delay (0-5 minutes)
@@ -56,11 +56,24 @@ jobs:
         shell: pwsh
         run: python ./.github/scripts/setOutputs.py
       - name: Download l10nUtil
+        shell: pwsh
+        env:
+          L10N_UTIL_TAG: v19
+          L10N_UTIL_SHA256: 3823e49a556aabe87745cb2923f97e74597f6e9c0daf70dae41ccd862ec67141
         run: |
-          gh release download --repo nvaccess/nvdaL10n --pattern "l10nUtil.exe"
+          gh release download $env:L10N_UTIL_TAG --repo nvaccess/nvdaL10n --pattern "l10nUtil.exe"
+          if ($LASTEXITCODE -ne 0) { throw "l10nUtil.exe download failed" }
+          $actual = (Get-FileHash l10nUtil.exe -Algorithm SHA256).Hash
+          if ($actual -ne $env:L10N_UTIL_SHA256) { throw "l10nUtil.exe SHA-256 mismatch: $actual" }
+      - name: Download translations from Crowdin
+        if: ${{ env.crowdinAuthToken }}
+        shell: pwsh
+        env:
+          ADDON_ID: ${{ steps.getAddonInfo.outputs.addonId }}
+        run: ./.github/scripts/crowdinSync.ps1
       - name: Create automation app token
         # main requires PRs, so translations are published via PR (see
-        # crowdinSync.ps1) using an app token: GITHUB_TOKEN-authored pushes/PRs
+        # crowdinPublish.ps1) using an app token: GITHUB_TOKEN-authored pushes/PRs
         # don't trigger the required status checks needed to merge.
         if: ${{ env.crowdinAuthToken }}
         id: app-token
@@ -70,10 +83,10 @@ jobs:
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Download translations from Crowdin
+      - name: Publish translations
         if: ${{ env.crowdinAuthToken }}
         shell: pwsh
         env:
           ADDON_ID: ${{ steps.getAddonInfo.outputs.addonId }}
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: ./.github/scripts/crowdinSync.ps1
+        run: ./.github/scripts/crowdinPublish.ps1
