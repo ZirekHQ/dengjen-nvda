@@ -1,6 +1,7 @@
 import gettext
 import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import markdown
@@ -8,7 +9,7 @@ import markdown
 from .typings import AddonInfo
 
 _CHARACTER_ENTITY = re.compile(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
-_URL_ATTRIBUTE = re.compile(r'\b(?:href|src)="([^"]*)"')
+_URL_ATTRIBUTES = frozenset({"href", "src"})
 _SCHEME = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*):")
 _CONTROL_OR_SPACE = re.compile(r"[\x00-\x20]")
 _SAFE_SCHEMES = frozenset({"http", "https", "mailto"})
@@ -28,8 +29,21 @@ def _render_without_raw_html(source: Path, text: str, extensions: list[str]) -> 
     return rendered
 
 
+class _UrlAttributes(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        self.urls += [
+            value for name, value in attrs if name in _URL_ATTRIBUTES and value
+        ]
+
+
 def _first_unsafe_url(rendered: str) -> str | None:
-    for raw in map(html.unescape, _URL_ATTRIBUTE.findall(rendered)):
+    collector = _UrlAttributes()
+    collector.feed(rendered)
+    for raw in collector.urls:
         scheme = _SCHEME.match(_CONTROL_OR_SPACE.sub("", raw))
         if scheme and scheme[1].lower() not in _SAFE_SCHEMES:
             return raw
