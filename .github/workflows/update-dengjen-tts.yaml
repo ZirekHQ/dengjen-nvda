@@ -80,7 +80,7 @@ jobs:
           git switch -c "$branch"
           git add dengjen-tts.lock
           git commit -m "chore: update dengjen-tts engine to v${VERSION}" \
-            -m "Pins the dengjen-tts-grpc ${VERSION} release and its zip sha256 in dengjen-tts.lock."
+            -m "Pins the dengjen-tts-grpc ${VERSION} release and its zip, proto and file sha256 in dengjen-tts.lock."
           git push origin "$branch"
           gh pr create --base main --head "$branch" \
             --title "chore: update dengjen-tts engine to v${VERSION}" \
@@ -90,7 +90,7 @@ jobs:
 
           ## Changes
 
-          - \`dengjen-tts.lock\`: version and zip sha256.
+          - \`dengjen-tts.lock\`: version, zip sha256, proto sha256 and per-file sha256.
 
           ## Test plan
 

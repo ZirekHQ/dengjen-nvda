@@ -115,14 +115,14 @@ python vendor_libs.py fetch                  # install the locked libraries into
 uv lock --upgrade-package <name>             # bump one (Renovate does this for you)
 ```
 
-The engine binary `bin/dengjen-tts-grpc.exe` is not committed. It comes from a [dengjen](https://github.com/ZirekHQ/dengjen) release pinned (version and zip sha256) in `dengjen-tts.lock`:
+The engine binary `bin/dengjen-tts-grpc.exe` is not committed. It comes from a [dengjen](https://github.com/ZirekHQ/dengjen) release pinned in `dengjen-tts.lock`, which records the version and the sha256 of the zip, the `.proto` and each installed file:
 
 ```bash
 python update_dengjen_tts.py fetch          # install the pinned release; run before scons or tests_contract/
 python update_dengjen_tts.py bump [VERSION] # re-pin (default: latest stable grpc release)
 ```
 
-`fetch` fails on a sha256 mismatch and skips the download when the pinned release and its `.exe` are already installed. CI caches it per `dengjen-tts.lock` via `.github/actions/fetch-dengjen-tts`. `update-dengjen-tts.yaml` runs `bump` daily, on a `dengjen-tts-release` `repository_dispatch` event, or manually. It opens a PR only when the pin changed and no PR for `chore/update-dengjen-tts-<version>` exists in any state.
+`fetch` fails on a sha256 mismatch or on a `.dll`/`.exe` in `bin/` that it did not install, and skips the download only when every installed file matches the lock. CI caches it per `dengjen-tts.lock` via `.github/actions/fetch-dengjen-tts`. `update-dengjen-tts.yaml` runs `bump` daily, on a `dengjen-tts-release` `repository_dispatch` event, or manually. It opens a PR only when the pin changed and no PR for `chore/update-dengjen-tts-<version>` exists in any state.
 
 ## Submitting a PR
 

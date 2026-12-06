@@ -31,10 +31,17 @@ def _release(tag, draft=False, prerelease=False):
     }
 
 
+def _write_lock(payload, lock):
+    entries = updater._extract(payload)
+    files = {name: hashlib.sha256(data).hexdigest() for name, data in entries.items()}
+    pin = updater.Pin("2.0.3", hashlib.sha256(payload).hexdigest(), files)
+    updater.write_pin(pin, DIGEST, lock)
+
+
 class TestLock:
     def test_round_trips(self, tmp_path):
         lock = tmp_path / "x.lock"
-        updater.write_lock("2.0.3", DIGEST, lock)
+        updater.write_pin(updater.Pin("2.0.3", DIGEST, {}), DIGEST, lock)
         assert updater.read_lock(lock) == ("2.0.3", DIGEST)
 
     @pytest.mark.parametrize(
@@ -57,7 +64,7 @@ class TestFetch:
     def _setup(self, tmp_path, payload):
         (tmp_path / "NOTICES").mkdir()
         lock = tmp_path / "x.lock"
-        updater.write_lock("2.0.3", hashlib.sha256(payload).hexdigest(), lock)
+        _write_lock(payload, lock)
         return lock, tmp_path, tmp_path / ".marker"
 
     def test_installs_binary_notice_and_marker(self, tmp_path, monkeypatch):
@@ -178,7 +185,7 @@ class TestFetchRelease:
 
 class TestBump:
     def test_writes_lock_with_downloaded_zip_digest(self, tmp_path, monkeypatch):
-        zip_bytes = b"zip"
+        zip_bytes = _zip({"dengjen-tts-grpc.exe": b"exe", "NOTICE": b"n"})
         release = _release("grpc-release-v2.0.4")
         digest = "sha256:" + hashlib.sha256(zip_bytes).hexdigest()
         release["assets"][0]["digest"] = digest
@@ -224,7 +231,7 @@ class TestFetchReinstall:
         monkeypatch.setattr(updater, "_get", lambda url: calls.append(url) or payload)
         (tmp_path / "NOTICES").mkdir()
         lock = tmp_path / "x.lock"
-        updater.write_lock("2.0.3", hashlib.sha256(payload).hexdigest(), lock)
+        _write_lock(payload, lock)
         marker = tmp_path / ".marker"
         updater.fetch(lock, tmp_path, marker)
         (tmp_path / "ort.dll").unlink()
@@ -237,7 +244,7 @@ class TestFetchReinstall:
         monkeypatch.setattr(updater, "_get", lambda _url: payload)
         (tmp_path / "NOTICES").mkdir()
         lock = tmp_path / "x.lock"
-        updater.write_lock("2.0.3", hashlib.sha256(payload).hexdigest(), lock)
+        _write_lock(payload, lock)
         marker = tmp_path / ".marker"
         updater.fetch(lock, tmp_path, marker)
         (tmp_path / "dengjen-tts-grpc.exe").unlink()
