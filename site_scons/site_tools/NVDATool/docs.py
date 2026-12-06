@@ -1,9 +1,24 @@
 import gettext
+import html
+import re
 from pathlib import Path
 
 import markdown
 
 from .typings import AddonInfo
+
+_CHARACTER_ENTITY = re.compile(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
+
+
+# Extensions that use htmlStash for their own output, such as fenced_code, fail here too.
+def _render_without_raw_html(source: Path, text: str, extensions: list[str]) -> str:
+    renderer = markdown.Markdown(extensions=extensions)
+    rendered = renderer.convert(text)
+    stashed = map(str, renderer.htmlStash.rawHtmlBlocks)
+    markup = [block for block in stashed if not _CHARACTER_ENTITY.fullmatch(block)]
+    if markup:
+        raise ValueError(f"Raw HTML in {source}: {markup[0]!r}")
+    return rendered
 
 
 def md2html(
@@ -39,7 +54,7 @@ def md2html(
         mdText = f.read()
     for k, v in headerDic.items():
         mdText = mdText.replace(k, v, 1)
-    htmlText = markdown.markdown(mdText, extensions=mdExtensions)
+    htmlText = _render_without_raw_html(source, mdText, mdExtensions)
     docText = "\n".join(
         (
             "<!DOCTYPE html>",
@@ -48,7 +63,7 @@ def md2html(
             '<meta charset="UTF-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
             '<link rel="stylesheet" type="text/css" href="../style.css" media="screen">',
-            f"<title>{title}</title>",
+            f"<title>{html.escape(title)}</title>",
             "</head>\n<body>",
             htmlText,
             "</body>\n</html>",

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from update_dengjen_tts import (
@@ -101,17 +102,24 @@ def _report_leftover(_function: object, path: str, error: BaseException) -> None
     print(f"Could not remove {path}: {error}", file=sys.stderr)
 
 
+@dataclass
+class Staging:
+    path: Path
+    retain: bool = False
+
+
 # Not tempfile: its paths are absolute, which protoc splits at os.pathsep, and its
 # owner-only permissions would follow the moved stubs on Windows.
 @contextlib.contextmanager
-def _staging(parent: Path) -> Iterator[Path]:
-    directory = parent / f".staging-{uuid.uuid4().hex}"
-    directory.mkdir()
+def _staging(parent: Path) -> Iterator[Staging]:
+    staging = Staging(parent / f".staging-{uuid.uuid4().hex}")
+    staging.path.mkdir()
     try:
-        yield directory
+        yield staging
     finally:
-        # A cleanup error must not fail a finished publish or hide the publish error.
-        shutil.rmtree(directory, onexc=_report_leftover)
+        if not staging.retain:
+            # A cleanup error must not fail a finished publish or hide its error.
+            shutil.rmtree(staging.path, onexc=_report_leftover)
 
 
 def _back_up(backup: Path, target: Path) -> None:
@@ -132,38 +140,42 @@ def _restore_file(name: str, backup: Path, staging: Path, target: Path) -> None:
         (target / name).unlink()
 
 
-def _keep(backup: Path, kept: Path, cause: BaseException) -> None:
+def _keep(staging: Staging, cause: BaseException) -> None:
+    backup = staging.path / "previous"
+    # Moved out of staging, which is deleted on the way out unless retained.
+    kept = staging.path.with_name(f"{staging.path.name}-previous")
     try:
         backup.replace(kept)
     except OSError as failure:
-        cause.add_note(f"Previous stubs not kept: {failure}.")
+        staging.retain = True
+        cause.add_note(
+            f"Previous stubs are in {backup}; moving them failed: {failure}."
+        )
     else:
         cause.add_note(f"Previous stubs are in {kept}.")
 
 
-def _restore(backup: Path, staging: Path, target: Path, cause: BaseException) -> None:
+def _restore(staging: Staging, target: Path, cause: BaseException) -> None:
     complete = True
     for name in PUBLISHED:
         try:
-            _restore_file(name, backup, staging, target)
+            _restore_file(name, staging.path / "previous", staging.path, target)
         except OSError as failure:
             complete = False
             cause.add_note(f"Not restored: {name} ({failure}). Check `git status`.")
     if not complete:
-        # Moved out of staging, which is deleted on the way out.
-        _keep(backup, staging.with_name(f"{staging.name}-previous"), cause)
+        _keep(staging, cause)
 
 
 # A caught failure restores every file it can. A killed process or a second
 # Ctrl+C can still leave a mix.
-def _publish(staging: Path, target: Path) -> None:
-    backup = staging / "previous"
-    _back_up(backup, target)
+def _publish(staging: Staging, target: Path) -> None:
+    _back_up(staging.path / "previous", target)
     try:
         for name in PUBLISHED:
-            (staging / name).replace(target / name)
+            (staging.path / name).replace(target / name)
     except BaseException as error:
-        _restore(backup, staging, target, error)
+        _restore(staging, target, error)
         raise
 
 
@@ -173,7 +185,7 @@ def main() -> None:
     proto = _download_proto(version, read_proto_digest())
     # Staged in the repository root: a killed run leaves nothing for the add-on build.
     with _staging(Path(".")) as staging:
-        _generate(staging, proto)
+        _generate(staging.path, proto)
         _publish(staging, PROTO_DIR)
     print(f"Regenerated gRPC stubs from dengjen-tts v{version}.")
 

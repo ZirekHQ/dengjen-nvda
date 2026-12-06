@@ -314,7 +314,7 @@ jobs:
           "Changelog: ${RELEASE_URL}" \
           "Cheers," \
           "Ali")
-        enc() { jq -rn --arg v "$1" '$v|@uri'; }
+        enc() { local value="$1"; jq -rn --arg v "$value" '$v|@uri'; }
         FORM_URL="https://github.com/nvaccess/addon-datastore/issues/new?template=registerAddon.yml&title=$(enc "$TITLE")&download-url=$(enc "$DOWNLOAD_URL")&source-url=$(enc "$SOURCE_URL")"
         MAIL_URL="https://mail.google.com/mail/?view=cm&fs=1&to=nvda-addons%40groups.io&su=$(enc "$SUBJECT")&body=$(enc "$EMAIL_BODY")"
         {

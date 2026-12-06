@@ -175,6 +175,9 @@ def test_rule077_backups_that_cannot_be_kept_do_not_replace_the_publish_error(
         protos.main()
     assert raised.value is error
     assert "held" in error.__notes__[-1]
+    [backup] = repo.root.glob(".staging-*/previous")
+    assert str(backup.relative_to(repo.root)) in error.__notes__[-1]
+    assert (backup / PROTO).read_bytes() == OLD_FILES[PROTO]
 
 
 def test_rule077_cleanup_failure_after_a_publish_is_reported_not_raised(

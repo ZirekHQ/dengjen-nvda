@@ -97,7 +97,7 @@ def _printing_log(prefix):
 
 
 @pytest.fixture(autouse=True)
-def clean_slate():
+def clean_slate(monkeypatch):
     """The gRPC helper is process-wide state shared with the other
     NVDA-stubbed contract test files in this session (they all import the
     same dengjen_grpc module). Force a known-clean start regardless of
@@ -122,11 +122,17 @@ def clean_slate():
         yield
     finally:
         dengjen_grpc.terminate()
+        # The first call stops the live helper; undo then restores the reaped
+        # helper's references, which the second call clears.
+        monkeypatch.undo()
+        dengjen_grpc.terminate()
         dengjen_grpc.log = original_log
 
 
 class TestOrphanedHelperReaping:
-    def test_a_prior_sessions_helper_is_reaped_on_the_next_initialize(self):
+    def test_a_prior_sessions_helper_is_reaped_on_the_next_initialize(
+        self, monkeypatch
+    ):
         first = dengjen_grpc.DengjenGrpcBackend()
         first.initialize()
         orphaned_process = dengjen_grpc.GRPC_SERVER_PROCESS
@@ -138,10 +144,10 @@ class TestOrphanedHelperReaping:
         # Simulate an NVDA in-process restart: the OS process -- and this
         # already-spawned, still-running child -- survives, but the
         # module's cached process/port references do not.
-        del globalVars.DENGJEN_GRPC_SERVER_PORT
-        del globalVars.GRPC_SERVER_PROCESS
-        dengjen_grpc.GRPC_SERVER_PROCESS = None
-        dengjen_grpc.DENGJEN_GRPC_SERVER_PORT = None
+        monkeypatch.delattr(globalVars, "DENGJEN_GRPC_SERVER_PORT")
+        monkeypatch.delattr(globalVars, "GRPC_SERVER_PROCESS")
+        monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", None)
+        monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVER_PORT", None)
 
         second = dengjen_grpc.DengjenGrpcBackend()
         second.initialize()
