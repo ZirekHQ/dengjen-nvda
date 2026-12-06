@@ -27,7 +27,7 @@ def docs(monkeypatch):
     return module
 
 
-def build(docs, tmp_path, text, summary="Voices"):
+def build(docs, tmp_path, text, summary="Voices", extensions=()):
     source = tmp_path / "fr" / "readme.md"
     source.parent.mkdir(exist_ok=True)
     source.write_text(text, encoding="utf-8")
@@ -36,7 +36,7 @@ def build(docs, tmp_path, text, summary="Voices"):
         source,
         dest,
         moFile=None,
-        mdExtensions=[],
+        mdExtensions=list(extensions),
         addon_info={"addon_summary": summary, "addon_version": "1.2.3"},
     )
     return dest.read_text(encoding="utf-8")
@@ -67,6 +67,61 @@ def test_markup_shown_as_code_and_links_still_builds(docs, tmp_path):
 def test_character_entities_are_not_raw_html(docs, tmp_path):
     html = build(docs, tmp_path, "Page&nbsp;suivante &copy; &#233; &#xE9;\n")
     assert "Page&nbsp;suivante &copy; &#233; &#xE9;" in html
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "[x](javascript:alert(1))",
+        "[x](JavaScript:alert(1))",
+        "[x](jav&#x09;ascript:alert(1))",
+        "[x](data:text/html,a)",
+        "[x](vbscript:a)",
+        "![x](javascript:a)",
+        "[x][ref]\n\n[ref]: javascript:alert(1)",
+        "[x](&#106;avascript:alert(1))",
+        "[x](java\tscript:alert(1))",
+        "[x](<javascript:alert(1)>)",
+    ],
+)
+def test_links_with_a_script_scheme_stop_the_build(docs, tmp_path, markdown):
+    with pytest.raises(ValueError, match="Unsafe URL"):
+        build(docs, tmp_path, f"# Title\n\n{markdown}\n")
+    assert not (tmp_path / "readme.html").exists()
+
+
+def test_an_attribute_list_cannot_add_a_script_link(docs, tmp_path):
+    text = '[x](a){: href="javascript:alert(1)"}\n'
+    with pytest.raises(ValueError, match="Unsafe URL"):
+        build(docs, tmp_path, text, extensions=["attr_list"])
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://example.com/a?b=1&c=2",
+        "http://example.com",
+        "mailto:a@b.c",
+        "#section",
+        "page.html",
+    ],
+)
+def test_web_mail_and_relative_links_still_build(docs, tmp_path, target):
+    assert f'href="{target.replace("&", "&amp;")}"' in build(
+        docs, tmp_path, f"[x]({target})\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        'Use `href="javascript:alert(1)"` here.',
+        '    src="data:text/html,a"\n',
+        'Use `<a href="javascript:a">` here.',
+    ],
+)
+def test_attribute_text_shown_as_code_still_builds(docs, tmp_path, markdown):
+    assert "<code>" in build(docs, tmp_path, f"# Title\n\n{markdown}\n")
 
 
 def test_the_translated_title_is_escaped(docs, tmp_path):
