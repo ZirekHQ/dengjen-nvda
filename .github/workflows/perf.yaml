@@ -54,13 +54,15 @@ jobs:
           git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
           mkdir -p "$RUNNER_TEMP/bench"
           run_base() {
+            local run="$1"
             python -m benchmarks.driver_bench "$RUNNER_TEMP/base" \
-              --out "$RUNNER_TEMP/bench/base-$1.json" \
-              || echo "::warning::Base benchmark run $1 failed"
+              --out "$RUNNER_TEMP/bench/base-$run.json" \
+              || echo "::warning::Base benchmark run $run failed"
           }
           run_head() {
+            local run="$1"
             python -m benchmarks.driver_bench "$GITHUB_WORKSPACE" \
-              --out "$RUNNER_TEMP/bench/head-$1.json"
+              --out "$RUNNER_TEMP/bench/head-$run.json"
           }
           run_base 1
           run_head 1

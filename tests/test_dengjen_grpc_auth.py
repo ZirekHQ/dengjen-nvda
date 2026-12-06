@@ -90,10 +90,12 @@ def test_each_launch_gets_its_own_token(spawn, monkeypatch):
     assert dengjen_grpc.DENGJEN_GRPC_AUTH_TOKEN != first
 
 
-def test_a_saved_helper_is_reused_with_the_token_it_was_launched_with(spawn):
+def test_a_saved_helper_is_reused_with_the_token_it_was_launched_with(
+    spawn, monkeypatch
+):
     dengjen_grpc.start_grpc_server()
     token = dengjen_grpc.DENGJEN_GRPC_AUTH_TOKEN
-    dengjen_grpc.DENGJEN_GRPC_AUTH_TOKEN = None
+    monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_AUTH_TOKEN", None)
 
     assert dengjen_grpc.start_grpc_server()
 
@@ -102,8 +104,8 @@ def test_a_saved_helper_is_reused_with_the_token_it_was_launched_with(spawn):
 
 
 def test_forgetting_the_saved_helper_forgets_its_token(monkeypatch):
-    monkeypatch.undo()
-    globalVars.DENGJEN_GRPC_AUTH_TOKEN = TOKEN
+    # setitem, not setattr: setattr's undo raises when the code under test deleted it.
+    monkeypatch.setitem(vars(globalVars), "DENGJEN_GRPC_AUTH_TOKEN", TOKEN)
 
     dengjen_grpc._clear_saved_server_state()
 
