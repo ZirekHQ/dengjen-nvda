@@ -37,9 +37,9 @@ uv run --isolated --no-build --group codegen python update_grpc_protos.py
 
 The script stops when the downloaded `.proto` does not match the `proto =` line, so a lock without
 that line needs `bump` first. It replaces all the stubs or none when it catches an error. If it
-cannot restore a stub, it moves the backup to a `.staging-*-previous` folder and names that folder
-in the error. After a killed run, or when the error says the previous stubs were not kept, restore
-the folder with `git restore`.
+cannot restore a stub, it moves the backup to a `.staging-*-previous` folder, or leaves it in
+`.staging-*/previous` when that move fails, and names the folder in the error. After a killed run,
+restore the stubs with `git restore`.
 
 `grpcio-tools`, the vendored `protobuf` and `grpcio` are all pinned in `uv.lock`. Generated stubs
 reject a runtime older than the one that generated them, so the three move together. Linting
@@ -64,9 +64,10 @@ The `initialize()` coroutine does the following:
 . Calls `_reap_if_needed`, which looks for stale helpers (see below) unless a saved helper is still
 alive.
 . Calls `start_grpc_server()`.
-. Opens `grpc.aio.insecure_channel("localhost:<port>")`. An existing channel is reused only when it
-belongs to the running loop and the same port. Otherwise it is closed and replaced, because a
-`grpc.aio` channel is bound to the loop that created it and a new helper gets a new port.
+. Opens `grpc.aio.insecure_channel("127.0.0.1:<port>")`, the address the helper binds, with HTTP
+proxies disabled. An existing channel is reused only when it belongs to the running loop, the same
+port and the same token. Otherwise it is closed and replaced, because a `grpc.aio` channel is bound
+to the loop that created it and a new helper has a new token.
 
 == Starting the process
 

@@ -1085,9 +1085,10 @@ class TestInitializeChannelPortStaleness:
 
         created_channels = []
 
-        def _create_channel(target, interceptors=None):
+        def _create_channel(target, interceptors=None, options=None):
             channel = _FakeAioChannelForInitialize()
             channel.target = target
+            channel.options = dict(options or ())
             created_channels.append(channel)
             return channel
 
@@ -1135,7 +1136,8 @@ class TestInitializeChannelPortStaleness:
 
         assert old_channel.close_awaited
         assert len(created_channels) == 1
-        assert created_channels[0].target == "localhost:50052"
+        assert created_channels[0].target == "127.0.0.1:50052"
+        assert created_channels[0].options["grpc.enable_http_proxy"] == 0
         assert dengjen_grpc.CHANNEL is created_channels[0]
         assert dengjen_grpc.CHANNEL_PORT == 50052
         assert dengjen_grpc.DENGJEN_GRPC_SERVICE is not None

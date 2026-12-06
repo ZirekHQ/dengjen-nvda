@@ -431,8 +431,11 @@ async def initialize():
         CHANNEL = None
         CHANNEL_PORT = None
         DENGJEN_GRPC_SERVICE = None
+    # The helper binds IPv4 loopback only, and its token must not go through a proxy.
     CHANNEL = grpc.aio.insecure_channel(
-        f"localhost:{port}", interceptors=_channel_interceptors()
+        f"127.0.0.1:{port}",
+        interceptors=_channel_interceptors(),
+        options=(("grpc.enable_http_proxy", 0),),
     )
     CHANNEL_PORT = port
     CHANNEL_AUTH_TOKEN = DENGJEN_GRPC_AUTH_TOKEN
