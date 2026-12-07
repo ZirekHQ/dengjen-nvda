@@ -242,6 +242,25 @@ class TestStreamToFileResume:
         assert target.read_bytes() == b"full-body"
         assert hasher.hexdigest() == hashlib.md5(b"full-body").hexdigest()
 
+    @pytest.mark.parametrize(
+        "headers",
+        [{}, {"Content-Range": "bytes 0-9/18"}],
+        ids=["no-content-range", "wrong-offset"],
+    )
+    def test_a_rejected_resume_drops_the_partial_so_a_retry_starts_fresh(
+        self, tmp_path, headers
+    ):
+        target = tmp_path / "voice.onnx"
+        target.write_bytes(b"already-")
+        response = _FakeResponse(status=206, headers=headers, body=b"downloaded")
+
+        with pytest.raises(RuntimeError):
+            download_infra.stream_to_file(
+                response, str(target), 18, MagicMock(), resume_offset=8
+            )
+
+        assert not target.exists()
+
 
 class TestFollowRedirectsRangeSupport:
     """`follow_redirects` forwards a Range header for resumed downloads and

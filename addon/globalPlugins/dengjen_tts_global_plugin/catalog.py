@@ -217,6 +217,13 @@ def _fetch_json(setting, default):
     return response.json()
 
 
+def _require_parsable(voice_list):
+    if not voice_list:
+        raise ValueError("The voice catalog is empty")
+    states = [_with_install_state(k, v, set()) for k, v in voice_list.items()]
+    PiperVoice.from_list_of_dicts(states)
+
+
 def _refresh_voices_cache():
     std_voices = _fetch_json("piper_list_url", DEFAULT_PIPER_LIST_URL)
     rt_voice_names = {
@@ -226,6 +233,8 @@ def _refresh_voices_cache():
         name: {**data, "has_rt_variant": name in rt_voice_names}
         for name, data in std_voices.items()
     }
+    # Before the write, so a malformed catalog keeps the last good cache.
+    _require_parsable(voice_list)
     with open(PIPER_VOICES_JSON_LOCAL_CACHE, "w", encoding="utf-8") as file:
         json.dump(voice_list, file, ensure_ascii=False, indent=2)
 

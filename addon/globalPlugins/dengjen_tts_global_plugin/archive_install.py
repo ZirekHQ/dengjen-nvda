@@ -13,9 +13,11 @@ from logHandler import log
 
 from .fs_safety import (
     is_relative_inside,
+    member_path,
     merge_into,
     require_safe_member_name,
     require_voice_key,
+    restore_stranded_backup,
     staging_dir,
     swap_in,
 )
@@ -27,6 +29,7 @@ PINYIN_UNSUPPORTED_MESSAGE = (
 )
 DEFAULT_MAX_ARCHIVE_MEMBERS = 256
 DEFAULT_MAX_ARCHIVE_TOTAL_BYTES = 2 * 1024**3
+MAX_METADATA_BYTES = 4 * 1024**2
 
 VOICE_INFO_REGEX = re.compile(
     r"(?P<language>[a-z]+(_|-)?([a-z]+)?)(-|_)"
@@ -62,12 +65,8 @@ def _archive_stem(tar_path):
     return name
 
 
-def _bare_name(name):
-    return name.removeprefix("./")
-
-
 def _resolve_member_name(names, wanted):
-    return next((n for n in names if _bare_name(n) == _bare_name(wanted)), None)
+    return next((n for n in names if member_path(n) == member_path(wanted)), None)
 
 
 def _read_members(tar, limits):
@@ -79,7 +78,7 @@ def _read_members(tar, limits):
                 "The archive is larger than the install limits allow."
             )
         require_safe_member_name(member.name)
-        key = _bare_name(member.name).casefold()
+        key = member_path(member.name).casefold()
         if key in folded:
             raise ValueError(
                 f"Archive has members that collide on Windows: {member.name!r}"
@@ -89,12 +88,19 @@ def _read_members(tar, limits):
     return members
 
 
+def _read_metadata_bytes(tar, member):
+    if member.size > MAX_METADATA_BYTES:
+        raise ArchiveLimitError(f"Archive metadata is too large: {member.name!r}")
+    return tar.extractfile(member).read()
+
+
 def _read_json_member(tar, members, name):
     key = None if name is None else _resolve_member_name(members, name)
     if key is None or not members[key].isfile():
         return {}
+    raw = _read_metadata_bytes(tar, members[key])
     try:
-        data = json.loads(tar.extractfile(members[key]).read().decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"))
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
@@ -151,7 +157,7 @@ def _voice_key_from_config(config):
 
 
 def _nested(names):
-    return [name for name in names if "/" in _bare_name(name)]
+    return [name for name in names if "/" in member_path(name)]
 
 
 def _piper_key(tar, members, onnx_files, config_files, tar_path):
@@ -159,9 +165,8 @@ def _piper_key(tar, members, onnx_files, config_files, tar_path):
     key = _voice_key_from_filename(stem)
     if key is not None:
         return key
-    config = json.loads(
-        tar.extractfile(members[config_files[0]]).read().decode("utf-8")
-    )
+    raw = _read_metadata_bytes(tar, members[config_files[0]])
+    config = json.loads(raw.decode("utf-8"))
     return _voice_key_from_config(config)
 
 
@@ -197,7 +202,7 @@ def _install_piper_archive(tar, members, tar_path, voices_dir):
 
 
 def _is_root_manifest_candidate(name):
-    bare = _bare_name(name)
+    bare = member_path(name)
     return (
         "/" not in bare
         and bare.endswith(".json")
@@ -214,7 +219,7 @@ def _root_manifest_name(members):
 
 
 def _is_nested_melotts_manifest(tar, members, name):
-    bare = _bare_name(name)
+    bare = member_path(name)
     if "/" not in bare or not bare.endswith(".json"):
         return False
     return _read_json_member(tar, members, name).get("model_type") == MELOTTS_MODEL_TYPE
@@ -252,6 +257,7 @@ def _require_model_file(manifest, members):
 
 
 def _require_replace_allowed(voice_key, target, confirm_replace):
+    restore_stranded_backup(target)
     if target.exists() and not (
         confirm_replace is not None and confirm_replace(voice_key)
     ):

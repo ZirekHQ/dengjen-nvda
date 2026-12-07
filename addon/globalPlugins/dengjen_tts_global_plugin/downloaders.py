@@ -2,6 +2,7 @@
 
 import os
 import shutil
+from contextlib import contextmanager
 from hashlib import md5, sha256
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .archive_install import install_archive
 from .catalog import PiperVoice
 from .download_infra import (
     BaseVoiceDownloader,
+    RangeNotSatisfiableError,
     VoiceInstallError,
     follow_redirects,
     resumable_partial_size,
@@ -30,9 +32,23 @@ from .fs_safety import (
 )
 from .rt_pins import RT_ARCHIVE_PINS, RTArchivePin
 
+MAX_VOICE_FILE_BYTES = 2 * 1024**3
 
-def _range_headers(resume_offset):
-    return {"Range": f"bytes={resume_offset}-"} if resume_offset else None
+
+@contextmanager
+def _resumable_response(url, label, target_file, resume_offset):
+    """Yield the response for `url`.
+
+    A non-zero `resume_offset` requests the bytes from that offset on. A 416
+    answer deletes `target_file` before the error propagates.
+    """
+    headers = {"Range": f"bytes={resume_offset}-"} if resume_offset else None
+    try:
+        with follow_redirects(url, label, headers=headers) as response:
+            yield response
+    except RangeNotSatisfiableError:
+        Path(target_file).unlink(missing_ok=True)
+        raise
 
 
 class PiperVoiceDownloader(BaseVoiceDownloader):
@@ -77,8 +93,8 @@ class PiperVoiceDownloader(BaseVoiceDownloader):
         os.makedirs(os.path.dirname(target_file), exist_ok=True)
         resume_offset = resumable_partial_size(target_file, file.size_in_bytes)
         hasher = md5(usedforsecurity=False)
-        with follow_redirects(
-            file.download_url, file.file_path, headers=_range_headers(resume_offset)
+        with _resumable_response(
+            file.download_url, file.file_path, target_file, resume_offset
         ) as response:
             stream_to_file(
                 response,
@@ -87,7 +103,9 @@ class PiperVoiceDownloader(BaseVoiceDownloader):
                 progress_callback,
                 hasher,
                 resume_offset=resume_offset,
-                max_bytes=file.size_in_bytes or None,
+                max_bytes=min(
+                    file.size_in_bytes or MAX_VOICE_FILE_BYTES, MAX_VOICE_FILE_BYTES
+                ),
             )
         return (file, target_file, hasher.hexdigest())
 
@@ -180,8 +198,8 @@ class PiperRTVoiceDownloader(BaseVoiceDownloader):
         target_file = os.path.join(download_dir, voice_name)
         resume_offset = resumable_partial_size(target_file, pin.size)
         hasher = sha256()
-        with follow_redirects(
-            download_url, voice_name, headers=_range_headers(resume_offset)
+        with _resumable_response(
+            download_url, voice_name, target_file, resume_offset
         ) as response:
             stream_to_file(
                 response,

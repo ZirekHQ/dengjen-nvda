@@ -47,10 +47,18 @@ def _is_unsafe_component(part):
     )
 
 
+def member_path(name):
+    """An archive member name with `/` separators and no empty or `.` parts.
+
+    `..` parts are kept.
+    """
+    parts = name.replace("\\", "/").split("/")
+    return "/".join(part for part in parts if part not in ("", "."))
+
+
 def require_safe_member_name(name):
     """Reject archive member names that Windows treats as devices, streams or other files."""
-    parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
-    if any(_is_unsafe_component(part) for part in parts):
+    if any(_is_unsafe_component(part) for part in member_path(name).split("/") if part):
         raise ValueError(f"Unsafe archive member name: {name!r}")
 
 
@@ -70,7 +78,7 @@ def staging_dir(root):
 
 def merge_into(staging, target):
     """Publish a finished staging folder atomically; files in `target` that the staging lacks stay."""
-    _restore_stranded_backup(target)
+    restore_stranded_backup(target)
     if target.exists():
         shutil.copytree(
             target, staging, dirs_exist_ok=True, copy_function=_copy_if_absent
@@ -90,7 +98,8 @@ def _backup_of(target):
     return root.with_name(f".previous_{root.name}_{target.name}")
 
 
-def _restore_stranded_backup(target):
+def restore_stranded_backup(target):
+    """Bring back the voice an interrupted swap left only under its backup name."""
     backup = _backup_of(target)
     if backup.exists() and not target.exists():
         backup.rename(target)
@@ -98,7 +107,7 @@ def _restore_stranded_backup(target):
 
 def swap_in(staging, target):
     """Replace `target` with `staging`, restoring the old folder if the rename fails."""
-    _restore_stranded_backup(target)
+    restore_stranded_backup(target)
     backup = _backup_of(target)
     shutil.rmtree(backup, ignore_errors=True)
     if target.exists():

@@ -98,9 +98,15 @@ class JapaneseDictionaryDownloader(BaseVoiceDownloader):
         super().__init__(self._Descriptor(), success_callback)
         self.finished_callback = finished_callback or (lambda: None)
 
-    def _on_download_complete(self, has_error, install_error, result):
+    def _on_already_running(self):
+        super()._on_already_running()
         self.finished_callback()
-        super()._on_download_complete(has_error, install_error, result)
+
+    def _on_download_complete(self, has_error, install_error, result):
+        try:
+            self.finished_callback()
+        finally:
+            super()._on_download_complete(has_error, install_error, result)
 
     def _progress_title(self):
         return _("Downloading Japanese dictionary")

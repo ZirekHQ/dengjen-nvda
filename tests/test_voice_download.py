@@ -1930,9 +1930,25 @@ class TestHostingOverrides:
             "PIPER_VOICES_JSON_LOCAL_CACHE",
             str(tmp_path / "piper-voices.json"),
         )
+        entry = {
+            "key": "en_US-amy-low",
+            "name": "amy",
+            "quality": "low",
+            "num_speakers": 1,
+            "speaker_id_map": {},
+            "language": {
+                "code": "en_US",
+                "family": "en",
+                "region": "US",
+                "name_native": "English",
+                "name_english": "English",
+                "country_english": "United States",
+            },
+            "files": {"en/amy.onnx": {"size_bytes": 5, "md5_digest": "a"}},
+        }
         fake_request = _FakeMureq(
             get_responses=[
-                _FakeResponse(status=200, json_data={}),
+                _FakeResponse(status=200, json_data={"en_US-amy-low": entry}),
                 _FakeResponse(status=200, json_data={}),
             ]
         )
@@ -1944,3 +1960,248 @@ class TestHostingOverrides:
             "https://mirror.example/piper.json",
             "https://mirror.example/rt.json",
         ]
+
+
+_OVERSIZED_PADDING = "x" * (5 * 1024 * 1024)
+
+
+class TestArchiveMemberPaths:
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"././model.onnx": b"other"},
+            {"a/model.onnx": b"one", "a\\model.onnx": b"two"},
+            {"a/model.onnx": b"one", "a//./model.onnx": b"two"},
+        ],
+        ids=["dot-prefix", "backslash", "empty-and-dot-parts"],
+    )
+    def test_rejects_two_spellings_of_one_file(self, tmp_path, extra):
+        tar_path = _melotts_tar(tmp_path, extra=extra)
+        voices_dir = tmp_path / "voices"
+        with pytest.raises(ValueError, match="collide"):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir)
+            )
+        assert not voices_dir.exists()
+
+    def test_rejects_a_model_nested_with_a_backslash(self, tmp_path):
+        tar_path = _make_tar(
+            tmp_path,
+            "en_US-amy-low.tar.gz",
+            {"sub\\en_US-amy-low.onnx": b"m", "en_US-amy-low.onnx.json": b"{}"},
+        )
+        voices_dir = tmp_path / "voices"
+        with pytest.raises(ValueError, match="archive root"):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir)
+            )
+        assert not voices_dir.exists()
+
+
+class TestArchiveMetadataLimit:
+    def test_rejects_an_oversized_manifest(self, tmp_path):
+        manifest = {**MELOTTS_MANIFEST, "padding": _OVERSIZED_PADDING}
+        tar_path = _melotts_tar(tmp_path, manifest=manifest)
+        voices_dir = tmp_path / "voices"
+        with pytest.raises(archive_install.ArchiveLimitError):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir)
+            )
+        assert not voices_dir.exists()
+
+    def test_rejects_an_oversized_piper_config_used_for_the_key(self, tmp_path):
+        config = {
+            "language": {"code": "en_US"},
+            "dataset": "amy",
+            "audio": {"quality": "low"},
+            "padding": _OVERSIZED_PADDING,
+        }
+        tar_path = _make_tar(
+            tmp_path,
+            "voice.tar.gz",
+            {"model.onnx": b"m", "model.onnx.json": json.dumps(config).encode()},
+        )
+        voices_dir = tmp_path / "voices"
+        with pytest.raises(archive_install.ArchiveLimitError):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir)
+            )
+        assert not voices_dir.exists()
+
+
+class TestReplaceAfterInterruptedSwap:
+    def test_still_asks_before_replacing_the_stranded_voice(self, tmp_path):
+        tar_path = _melotts_tar(tmp_path)
+        voices_dir = tmp_path / "voices"
+        key = voice_download.install_voice_from_tar_archive(
+            str(tar_path), str(voices_dir)
+        )
+        (voices_dir / key).rename(fs_safety._backup_of(voices_dir / key))
+
+        with pytest.raises(archive_install.ReplaceDeclinedError):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir), confirm_replace=lambda _key: False
+            )
+
+        assert (voices_dir / key / "model.onnx").read_bytes() == b"model-bytes"
+
+
+class TestCatalogRefreshKeepsTheValidCache:
+    def test_invalid_catalog_data_does_not_overwrite_the_cache(
+        self, tmp_path, monkeypatch
+    ):
+        cache = tmp_path / "piper-voices.json"
+        cache.write_text("the valid cache")
+        monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
+        fake_request = _FakeMureq(
+            get_responses=[
+                _FakeResponse(
+                    status=200,
+                    json_data={"en_US-amy-low": {"key": "en_US-amy-low"}},
+                ),
+                _FakeResponse(status=200, json_data={}),
+            ]
+        )
+        monkeypatch.setattr(download_infra, "request", fake_request)
+
+        with pytest.raises(KeyError):
+            catalog._refresh_voices_cache()
+
+        assert cache.read_text() == "the valid cache"
+
+    def test_an_empty_catalog_does_not_overwrite_the_cache(self, tmp_path, monkeypatch):
+        cache = tmp_path / "piper-voices.json"
+        cache.write_text("the valid cache")
+        monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
+        fake_request = _FakeMureq(
+            get_responses=[
+                _FakeResponse(status=200, json_data={}),
+                _FakeResponse(status=200, json_data={}),
+            ]
+        )
+        monkeypatch.setattr(download_infra, "request", fake_request)
+
+        with pytest.raises(ValueError, match="empty"):
+            catalog._refresh_voices_cache()
+
+        assert cache.read_text() == "the valid cache"
+
+
+class TestUnsatisfiableResume:
+    def test_a_416_drops_the_partial_voice_file(self, tmp_path, monkeypatch):
+        partial_file = tmp_path / "en" / "f.onnx"
+        partial_file.parent.mkdir()
+        partial_file.write_bytes(b"leftover")
+        fake_request = _FakeMureq(stream_responses=[_FakeResponse(status=416)])
+        monkeypatch.setattr(download_infra, "request", fake_request)
+        file = PiperVoiceFile(file_path="en/f.onnx", size_in_bytes=0, md5hash="x")
+
+        with pytest.raises(RuntimeError, match="416"):
+            PiperVoiceDownloader._do_download_file(file, str(tmp_path), MagicMock())
+
+        assert not partial_file.exists()
+
+    def test_a_416_drops_the_partial_archive(self, tmp_path, monkeypatch):
+        partial_file = tmp_path / "voice.tar.gz"
+        partial_file.write_bytes(b"leftover")
+        monkeypatch.setitem(
+            downloaders.RT_ARCHIVE_PINS, "voice.tar.gz", MagicMock(size=100)
+        )
+        fake_request = _FakeMureq(stream_responses=[_FakeResponse(status=416)])
+        monkeypatch.setattr(download_infra, "request", fake_request)
+
+        with pytest.raises(RuntimeError, match="416"):
+            downloaders.PiperRTVoiceDownloader._do_download_archive(
+                "https://example.test/voice.tar.gz",
+                "voice.tar.gz",
+                str(tmp_path),
+                MagicMock(),
+            )
+
+        assert not partial_file.exists()
+
+
+class TestVoiceFileSizeCeiling:
+    @pytest.mark.parametrize(
+        "catalog_size", [0, 10**12], ids=["size-unknown", "size-absurd"]
+    )
+    def test_application_limit_applies_whatever_the_catalog_says(
+        self, tmp_path, monkeypatch, catalog_size
+    ):
+        monkeypatch.setattr(downloaders, "MAX_VOICE_FILE_BYTES", 4)
+        fake_request = _FakeMureq(
+            stream_responses=[_FakeResponse(status=200, body=b"too-many-bytes")]
+        )
+        monkeypatch.setattr(download_infra, "request", fake_request)
+        file = PiperVoiceFile(
+            file_path="en/f.onnx", size_in_bytes=catalog_size, md5hash="x"
+        )
+
+        with pytest.raises(RuntimeError, match="limit"):
+            PiperVoiceDownloader._do_download_file(file, str(tmp_path), MagicMock())
+
+
+class _PendingExecutor:
+    def submit(self, fn, *args, **kwargs):
+        return Future()
+
+
+class _RejectingExecutor:
+    def submit(self, fn, *args, **kwargs):
+        raise RuntimeError("executor is shut down")
+
+
+class TestOneDownloadPerFolder:
+    @pytest.fixture
+    def dialog_cls(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(tmp_path))
+        monkeypatch.setattr(download_infra, "THREAD_POOL_EXECUTOR", _PendingExecutor())
+        monkeypatch.setattr(download_infra.gui, "messageBox", MagicMock())
+        dialog_cls = MagicMock()
+        monkeypatch.setattr(download_infra.wx, "ProgressDialog", dialog_cls)
+        return dialog_cls
+
+    @staticmethod
+    def _start():
+        voice = _piper_voice(key="en_US-lessac-medium")
+        downloader = PiperVoiceDownloader(voice, success_callback=MagicMock())
+        downloader.download()
+        return downloader
+
+    def test_a_second_attempt_raises_the_running_dialog(self, dialog_cls):
+        self._start()
+        self._start()
+
+        dialog_cls.assert_called_once()
+        dialog_cls.return_value.Raise.assert_called_once()
+
+    def test_a_second_attempt_tells_the_user(self, dialog_cls):
+        self._start()
+        self._start()
+
+        download_infra.gui.messageBox.assert_called_once()
+        assert "already" in download_infra.gui.messageBox.call_args.args[0]
+
+    @pytest.mark.parametrize("has_error", [False, True], ids=["success", "failure"])
+    def test_a_finished_download_frees_the_folder(self, dialog_cls, has_error):
+        first = self._start()
+        first._on_download_complete(has_error, None, RuntimeError("no network"))
+
+        self._start()
+
+        assert dialog_cls.call_count == 2
+
+    def test_a_download_that_cannot_start_frees_the_folder(
+        self, dialog_cls, monkeypatch
+    ):
+        monkeypatch.setattr(
+            download_infra, "THREAD_POOL_EXECUTOR", _RejectingExecutor()
+        )
+        with pytest.raises(RuntimeError, match="shut down"):
+            self._start()
+        monkeypatch.setattr(download_infra, "THREAD_POOL_EXECUTOR", _PendingExecutor())
+
+        self._start()
+
+        assert dialog_cls.call_count == 2
+        dialog_cls.return_value.Destroy.assert_called_once()

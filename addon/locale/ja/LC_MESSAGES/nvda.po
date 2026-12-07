@@ -41,6 +41,14 @@ msgstr "音声をインストール中"
 msgid "Voice downloaded"
 msgstr "音声のダウンロード完了"
 
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:315
+msgid "This download is already running."
+msgstr ""
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:316
+msgid "Download in progress"
+msgstr ""
+
 #: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:282
 msgid "Download failed"
 msgstr "ダウンロード失敗"

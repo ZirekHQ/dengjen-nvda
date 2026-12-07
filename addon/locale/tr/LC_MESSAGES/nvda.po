@@ -42,6 +42,14 @@ msgstr "Ses yükleniyor"
 msgid "Voice downloaded"
 msgstr "Ses indirildi"
 
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:315
+msgid "This download is already running."
+msgstr ""
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:316
+msgid "Download in progress"
+msgstr ""
+
 #: addon\globalPlugins\dengjen_tts_global_plugin\voice_download.py:345
 msgid "Download failed"
 msgstr "İndirme başarısız"

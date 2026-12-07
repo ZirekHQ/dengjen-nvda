@@ -128,9 +128,14 @@ def _redirect_target(url: str, response, label: str, sha256_checked: bool) -> st
     raise RuntimeError(f"Redirect while downloading {label} is not HTTPS")
 
 
+class RangeNotSatisfiableError(RuntimeError):
+    """The server answered 416: it cannot serve the requested byte range."""
+
+
 def _require_downloadable(response, label: str) -> None:
     if response.status not in (200, 206):
-        raise RuntimeError(f"Download failed for {label} (status {response.status})")
+        error = RangeNotSatisfiableError if response.status == 416 else RuntimeError
+        raise error(f"Download failed for {label} (status {response.status})")
     content_type = response.getheader("Content-Type", "").lower()
     if "text/html" in content_type or "xml" in content_type:
         raise RuntimeError(
@@ -219,15 +224,19 @@ def stream_to_file(
     """Stream `response` into `target_file`, resuming a prior partial download.
 
     A resume is honored only when the server answers 206 starting at
-    `resume_offset`; a 206 that answers a resume request any other way raises
-    RuntimeError and leaves the file as it was. A 200 despite a Range request
-    carries the whole body, so the partial bytes are discarded. `max_bytes` caps
-    the file size, resumed bytes included: a larger body deletes the file and
-    raises RuntimeError.
+    `resume_offset`; a 206 that answers a resume request any other way deletes
+    the partial file and raises RuntimeError, so the next attempt starts over.
+    A 200 despite a Range request carries the whole body, so the partial bytes
+    are discarded. `max_bytes` caps the file size, resumed bytes included: a
+    larger body deletes the file and raises RuntimeError.
     """
     is_resuming = resume_offset > 0 and response.status == 206
     if is_resuming:
-        _require_resume_offset(response, resume_offset)
+        try:
+            _require_resume_offset(response, resume_offset)
+        except RuntimeError:
+            Path(target_file).unlink(missing_ok=True)
+            raise
         if hasher is not None:
             _hash_file(target_file, hasher)
     with open(target_file, "ab" if is_resuming else "wb") as out:
@@ -249,6 +258,9 @@ class VoiceInstallError(Exception):
     """Raised by a downloader's `_install` hook to signal a failed install."""
 
 
+_running_downloads = {}
+
+
 class BaseVoiceDownloader:
     def __init__(self, voice, success_callback):
         self.voice = voice
@@ -268,14 +280,42 @@ class BaseVoiceDownloader:
         wx.CallAfter(thread_unsafe_update, percent, message)
 
     def download(self):
+        """Start the download, unless one is already running in `download_dir`."""
+        if self.download_dir in _running_downloads:
+            self._on_already_running()
+            return
         self.progress_dialog = wx.ProgressDialog(
             title=self._progress_title(),
             message=_("Retrieving download information..."),
             parent=gui.mainFrame,
         )
         self.progress_dialog.CenterOnScreen()
-        THREAD_POOL_EXECUTOR.submit(self._download_work).add_done_callback(
+        self._submit_download()
+
+    def _submit_download(self):
+        _running_downloads[self.download_dir] = self
+        try:
+            future = THREAD_POOL_EXECUTOR.submit(self._download_work)
+        except RuntimeError:
+            _running_downloads.pop(self.download_dir, None)
+            self.progress_dialog.Destroy()
+            raise
+        future.add_done_callback(
             partial(self._done_callback_wrapper, self.done_callback)
+        )
+
+    def _on_already_running(self):
+        """Called instead of starting when `download_dir` is busy.
+
+        `done_callback` never runs for a refused attempt, so an override that
+        owns a completion hook must call it here.
+        """
+        _running_downloads[self.download_dir].progress_dialog.Raise()
+        gui.messageBox(
+            _("This download is already running."),
+            _("Download in progress"),
+            style=wx.ICON_INFORMATION,
+            parent=gui.mainFrame,
         )
 
     def done_callback(self, result):
@@ -295,6 +335,7 @@ class BaseVoiceDownloader:
         return None
 
     def _on_download_complete(self, has_error, install_error, result):
+        _running_downloads.pop(self.download_dir, None)
         self.progress_dialog.Hide()
         self.progress_dialog.Destroy()
         del self.progress_dialog
