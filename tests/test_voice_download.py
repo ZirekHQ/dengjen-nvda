@@ -1746,6 +1746,7 @@ class TestMeloTTSInstallSafety:
             "../model.onnx",
             "/etc/model.onnx",
             "C:\\model.onnx",
+            "\\model.onnx",
             "a/../../x.onnx",
         ],
     )

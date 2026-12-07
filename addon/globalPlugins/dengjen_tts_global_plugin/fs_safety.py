@@ -10,7 +10,7 @@ def is_relative_inside(path_text):
     posix, windows = PurePosixPath(path_text), PureWindowsPath(path_text)
     return not (
         posix.is_absolute()
-        or windows.is_absolute()
+        or windows.root
         or windows.drive
         or ".." in posix.parts
         or ".." in windows.parts

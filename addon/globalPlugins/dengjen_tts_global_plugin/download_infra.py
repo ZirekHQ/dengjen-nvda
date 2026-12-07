@@ -77,6 +77,7 @@ def _fallback_ssl_context() -> ssl.SSLContext:
 
 
 def _is_os_trust_store_gap(exc: BaseException) -> bool:
+    """mureq raises HTTPException chained from the underlying SSL error."""
     return isinstance(exc.__cause__, ssl.SSLCertVerificationError)
 
 
@@ -218,9 +219,9 @@ def stream_to_file(
     """Stream `response` into `target_file`, resuming a prior partial download.
 
     A resume is honored only when the server answers 206 starting at
-    `resume_offset`; any other 206 raises RuntimeError and leaves the file as it
-    was. A 200 despite a Range request carries the whole body, so the partial
-    bytes are discarded. `max_bytes` caps the file size, resumed bytes included:
+    `resume_offset`; a 206 that answers a resume request any other way raises
+    RuntimeError and leaves the file as it was. A 200 despite a Range request
+    carries the whole body, so the partial bytes are discarded. `max_bytes` caps the file size, resumed bytes included:
     a larger body deletes the file and raises RuntimeError.
     """
     is_resuming = resume_offset > 0 and response.status == 206
