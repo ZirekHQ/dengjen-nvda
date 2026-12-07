@@ -11,7 +11,9 @@ monkeypatched per-test with canned responses.
 import hashlib
 import io
 import os
+import socket
 import ssl
+import threading
 from contextlib import contextmanager
 from http.client import HTTPException
 from unittest.mock import MagicMock
@@ -34,22 +36,20 @@ download_infra = load_module_from_path(
 
 
 class _FakeResponse:
-    """Stands in for a mureq Response: status/headers/chunked-read/json."""
+    """Stands in for a mureq streaming response: status/headers/chunked-read."""
 
-    def __init__(self, status=200, headers=None, body=b"", json_data=None):
+    length = None
+
+    def __init__(self, status=200, headers=None, body=b""):
         self.status = status
         self._headers = headers or {}
         self._body = io.BytesIO(body)
-        self._json_data = json_data
 
     def getheader(self, name, default=None):
         return self._headers.get(name, default)
 
     def read(self, size=-1):
         return self._body.read(size)
-
-    def json(self):
-        return self._json_data
 
     def raise_for_status(self):
         if self.status >= 400:
@@ -59,25 +59,14 @@ class _FakeResponse:
 class _FakeMureq:
     """Stands in for the `mureq` module download_infra imports as `request`.
 
-    `get_responses` feeds sequential calls to `.get()`; `stream_responses`
-    feeds sequential `.yield_response()` calls (one per redirect hop).
+    `stream_responses` feeds sequential `.yield_response()` calls (one per
+    redirect hop).
     """
 
-    def __init__(self, get_responses=None, stream_responses=None):
-        self._get_responses = list(get_responses or [])
+    def __init__(self, stream_responses=None):
         self._stream_responses = list(stream_responses or [])
-        self.get_urls = []
         self.yield_urls = []
-        self.get_calls = []
         self.yield_calls = []
-
-    def get(self, url, **kwargs):
-        self.get_urls.append(url)
-        self.get_calls.append(kwargs)
-        item = self._get_responses.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
 
     @contextmanager
     def yield_response(self, method, url, **kwargs):
@@ -101,7 +90,7 @@ def _cert_verification_error():
 
 
 class TestCertVerificationFallback:
-    """`get_with_cert_fallback`/`_yield_response_with_cert_fallback` retry
+    """`fetch_bytes`/`_yield_response_with_cert_fallback` retry
     once against the vendored CA bundle when the OS trust store is missing a
     root CA (issue #132), but must not mask unrelated HTTPExceptions."""
 
@@ -111,34 +100,34 @@ class TestCertVerificationFallback:
         monkeypatch.setattr(download_infra, "_fallback_ssl_context", lambda: sentinel)
         return sentinel
 
-    def test_get_retries_with_fallback_context_on_cert_error(
+    def test_fetch_retries_with_fallback_context_on_cert_error(
         self, monkeypatch, fallback_context
     ):
         fake_request = _FakeMureq(
-            get_responses=[
+            stream_responses=[
                 _cert_verification_error(),
-                _FakeResponse(status=200, json_data={"ok": True}),
+                _FakeResponse(status=200, body=b"list-bytes"),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
 
-        result = download_infra.get_with_cert_fallback(
-            "https://example.com/voices.json"
+        result = download_infra.fetch_bytes(
+            "https://example.com/voices.json", max_bytes=100
         )
 
-        assert result.json() == {"ok": True}
-        assert len(fake_request.get_calls) == 2
-        assert "ssl_context" not in fake_request.get_calls[0]
-        assert fake_request.get_calls[1]["ssl_context"] is fallback_context
+        assert result == b"list-bytes"
+        assert len(fake_request.yield_calls) == 2
+        assert "ssl_context" not in fake_request.yield_calls[0]
+        assert fake_request.yield_calls[1]["ssl_context"] is fallback_context
 
-    def test_get_does_not_retry_on_unrelated_http_exception(self, monkeypatch):
-        fake_request = _FakeMureq(get_responses=[HTTPException("connection reset")])
+    def test_fetch_does_not_retry_on_unrelated_http_exception(self, monkeypatch):
+        fake_request = _FakeMureq(stream_responses=[HTTPException("connection reset")])
         monkeypatch.setattr(download_infra, "request", fake_request)
 
         with pytest.raises(HTTPException, match="connection reset"):
-            download_infra.get_with_cert_fallback("https://example.com/voices.json")
+            download_infra.fetch_bytes("https://example.com/voices.json", max_bytes=100)
 
-        assert len(fake_request.get_calls) == 1
+        assert len(fake_request.yield_calls) == 1
 
     def test_yield_response_retries_with_fallback_context_on_cert_error(
         self, monkeypatch, fallback_context
@@ -182,6 +171,98 @@ class TestCertVerificationFallback:
         assert isinstance(context, ssl.SSLContext)
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname
+
+
+@pytest.fixture
+def raw_server():
+    """Return a function that serves one raw HTTP response and returns its URL."""
+    listeners = []
+
+    def serve(response):
+        listener = socket.create_server(("127.0.0.1", 0))
+        listeners.append(listener)
+
+        def answer():
+            connection, _address = listener.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(response)
+
+        threading.Thread(target=answer, daemon=True).start()
+        return f"http://127.0.0.1:{listener.getsockname()[1]}/file"
+
+    yield serve
+    for listener in listeners:
+        listener.close()
+
+
+def _raw_response(body, content_length=None, status=b"200 OK", headers=b""):
+    if content_length is not None:
+        headers += b"Content-Length: %d\r\n" % content_length
+    head = b"HTTP/1.1 " + status + b"\r\nConnection: close\r\n"
+    return head + headers + b"\r\n" + body
+
+
+class TestBoundedFetch:
+    """`fetch_bytes` never holds more than `max_bytes` + 1 of a body."""
+
+    @pytest.mark.parametrize("content_length", [3, None])
+    def test_returns_a_body_of_exactly_the_limit(self, raw_server, content_length):
+        url = raw_server(_raw_response(b"abc", content_length))
+
+        assert download_infra.fetch_bytes(url, max_bytes=3) == b"abc"
+
+    @pytest.mark.parametrize("content_length", [4, None])
+    def test_rejects_a_body_over_the_limit(self, raw_server, content_length):
+        url = raw_server(_raw_response(b"abcd", content_length))
+
+        with pytest.raises(RuntimeError, match="3-byte limit"):
+            download_infra.fetch_bytes(url, max_bytes=3)
+
+    def test_stops_reading_at_the_limit(self, raw_server):
+        url = raw_server(_raw_response(b"abcdefgh", 1_000_000_000))
+
+        with pytest.raises(RuntimeError, match="3-byte limit"):
+            download_infra.fetch_bytes(url, max_bytes=3)
+
+    def test_rejects_a_body_shorter_than_its_declared_length(self, raw_server):
+        url = raw_server(_raw_response(b"abc", 10))
+
+        with pytest.raises(RuntimeError, match="incomplete"):
+            download_infra.fetch_bytes(url, max_bytes=100)
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            b"Content-Length: 3\r\nContent-Length: 3\r\n",
+            b"Content-Length: nonsense\r\n",
+        ],
+        ids=["duplicate", "non-numeric"],
+    )
+    def test_accepts_an_odd_content_length(self, raw_server, headers):
+        url = raw_server(_raw_response(b"abc", headers=headers))
+
+        assert download_infra.fetch_bytes(url, max_bytes=100) == b"abc"
+
+    def test_ignores_content_length_on_a_chunked_body(self, raw_server):
+        headers = b"Transfer-Encoding: chunked\r\nContent-Length: 999\r\n"
+        url = raw_server(_raw_response(b"3\r\nabc\r\n0\r\n\r\n", headers=headers))
+
+        assert download_infra.fetch_bytes(url, max_bytes=100) == b"abc"
+
+    @pytest.mark.parametrize("status", [b"204 No Content", b"304 Not Modified"])
+    def test_expects_no_body_from_a_bodiless_status(self, raw_server, status):
+        url = raw_server(_raw_response(b"", 10, status=status))
+
+        assert download_infra.fetch_bytes(url, max_bytes=100) == b""
+
+    def test_reports_an_error_status_before_the_size_limit(self, raw_server):
+        url = raw_server(_raw_response(b"abcd", 4, status=b"404 Not Found"))
+
+        with pytest.raises(download_infra.request.HTTPErrorStatus) as error:
+            download_infra.fetch_bytes(url, max_bytes=3)
+
+        assert error.value.status_code == 404
 
 
 class TestResumablePartialSize:

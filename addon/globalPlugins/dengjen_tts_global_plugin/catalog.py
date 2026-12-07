@@ -9,7 +9,7 @@ from pathlib import Path
 from logHandler import log
 
 from . import DENGJEN_VOICES_DIR, DengjenGrpcBackend, DengjenTextToSpeechSystem, helpers
-from .download_infra import get_with_cert_fallback, hosting_url
+from .download_infra import fetch_bytes, hosting_url
 from .fs_safety import write_text_atomic
 from .piper_sources import (
     PIPER_RT_REPO_URL,
@@ -32,6 +32,7 @@ PIPER_VOICES_JSON_LOCAL_CACHE = os.path.join(
 BUNDLED_PIPER_VOICES_JSON = os.path.join(helpers.DATA_DIRECTORY, "piper-voices.json")
 DEFAULT_RT_LIST_URL = f"{PIPER_RT_REPO_URL}/raw/{PIPER_RT_REVISION}/voices.json"
 DEFAULT_RT_DOWNLOAD_PREFIX = f"{PIPER_RT_REPO_URL}/resolve/{PIPER_RT_REVISION}"
+MAX_CATALOG_BYTES = 5 * 1024 * 1024
 
 
 class PiperVoiceQualityLevel(Enum):
@@ -213,9 +214,8 @@ def _read_catalog_file(path=None):
 
 
 def _fetch_json(setting, default):
-    response = get_with_cert_fallback(hosting_url(setting, default))
-    response.raise_for_status()
-    return response.json()
+    url = hosting_url(setting, default)
+    return json.loads(fetch_bytes(url, max_bytes=MAX_CATALOG_BYTES))
 
 
 def _require_parsable(voice_list):
