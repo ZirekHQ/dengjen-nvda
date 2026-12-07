@@ -1,7 +1,7 @@
 """Path containment and staged installs under the voices folder."""
 
 import shutil
-import tempfile
+import uuid
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -56,10 +56,12 @@ def require_safe_member_name(name):
 
 @contextmanager
 def staging_dir(root):
-    """A scratch folder inside `root` that is always removed, so a failed install leaves nothing."""
+    """A scratch folder beside `root`, outside voice listing, that is always removed."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".staging_", dir=root))
+    staging = root.with_name(f".staging_{uuid.uuid4().hex}")
+    # Not mkdtemp: on Windows its owner-only permissions would follow the installed voice.
+    staging.mkdir()
     try:
         yield staging
     finally:
@@ -68,6 +70,7 @@ def staging_dir(root):
 
 def merge_into(staging, target):
     """Publish a finished staging folder atomically; files in `target` that the staging lacks stay."""
+    _restore_stranded_backup(target)
     if target.exists():
         shutil.copytree(
             target, staging, dirs_exist_ok=True, copy_function=_copy_if_absent
@@ -82,9 +85,21 @@ def _copy_if_absent(src, dst):
         shutil.copy2(src, dst)
 
 
+def _backup_of(target):
+    root = target.parent
+    return root.with_name(f".previous_{root.name}_{target.name}")
+
+
+def _restore_stranded_backup(target):
+    backup = _backup_of(target)
+    if backup.exists() and not target.exists():
+        backup.rename(target)
+
+
 def swap_in(staging, target):
     """Replace `target` with `staging`, restoring the old folder if the rename fails."""
-    backup = target.with_name(target.name + ".old")
+    _restore_stranded_backup(target)
+    backup = _backup_of(target)
     shutil.rmtree(backup, ignore_errors=True)
     if target.exists():
         target.rename(backup)

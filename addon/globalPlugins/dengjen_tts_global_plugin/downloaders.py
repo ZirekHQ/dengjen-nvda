@@ -141,6 +141,7 @@ def _pin_for(archive_name) -> RTArchivePin:
 
 class PiperRTVoiceDownloader(BaseVoiceDownloader):
     def __init__(self, voice: PiperVoice, success_callback):
+        require_voice_key(voice.key)
         self.rt_download_url = voice.get_rt_variant_download_url()
         super().__init__(voice, success_callback)
 

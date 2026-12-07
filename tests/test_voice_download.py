@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tarfile
 from concurrent.futures import Future
@@ -47,6 +48,7 @@ download_infra = sys.modules["dengjen_tts_global_plugin.download_infra"]
 archive_install = sys.modules["dengjen_tts_global_plugin.archive_install"]
 catalog = sys.modules["dengjen_tts_global_plugin.catalog"]
 downloaders = sys.modules["dengjen_tts_global_plugin.downloaders"]
+fs_safety = sys.modules["dengjen_tts_global_plugin.fs_safety"]
 
 PiperVoice = voice_download.PiperVoice
 PiperVoiceFile = voice_download.PiperVoiceFile
@@ -1822,6 +1824,80 @@ class TestMeloTTSInstallSafety:
             str(tar_path), str(tmp_path / "voices")
         )
         assert key == "melotts-m_lo_en"
+
+
+def _staged_voice(root, file_name):
+    with fs_safety.staging_dir(root) as staging:
+        (staging / file_name).write_text(file_name)
+        fs_safety.merge_into(staging, root / "voice")
+
+
+def _acl_of(path):
+    listing = subprocess.run(
+        ["icacls", str(path)], capture_output=True, text=True, check=True
+    ).stdout
+    return [
+        line.replace(str(path), "").strip()
+        for line in listing.splitlines()
+        if ":(" in line
+    ]
+
+
+class TestStagedInstallFolders:
+    def test_staging_is_outside_the_listed_voices_folder(self, tmp_path):
+        root = tmp_path / "voices"
+
+        with fs_safety.staging_dir(root):
+            assert list(root.iterdir()) == []
+
+    def test_an_undeletable_backup_is_not_left_among_the_voices(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "voices"
+        _staged_voice(root, "old")
+        monkeypatch.setattr(fs_safety.shutil, "rmtree", lambda *a, **kw: None)
+
+        _staged_voice(root, "new")
+
+        assert [p.name for p in root.iterdir()] == ["voice"]
+
+    def test_the_next_install_restores_a_voice_stranded_mid_swap(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "voices"
+        _staged_voice(root, "old")
+        real_rename = fs_safety.Path.rename
+
+        def die_when_publishing(path, target):
+            if (path / "interrupted").exists():
+                raise KeyboardInterrupt
+            return real_rename(path, target)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(fs_safety.Path, "rename", die_when_publishing)
+            with pytest.raises(KeyboardInterrupt):
+                _staged_voice(root, "interrupted")
+        _staged_voice(root, "new")
+
+        assert sorted(p.name for p in (root / "voice").iterdir()) == ["new", "old"]
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+    def test_staging_inherits_the_permissions_of_its_surroundings(self, tmp_path):
+        (tmp_path / "plain").mkdir()
+
+        with fs_safety.staging_dir(tmp_path / "voices") as staging:
+            assert _acl_of(staging) == _acl_of(tmp_path / "plain")
+
+    def test_fast_variant_rejects_a_key_that_escapes_the_downloads_folder(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            download_infra, "DENGJEN_VOICES_DIR", str(tmp_path / "a" / "b")
+        )
+        voice = _piper_voice(key="../../en_US-lessac-medium", has_rt_variant=True)
+
+        with pytest.raises(ValueError, match="outside the voices directory"):
+            PiperRTVoiceDownloader(voice, success_callback=MagicMock())
 
 
 class TestHostingOverrides:
