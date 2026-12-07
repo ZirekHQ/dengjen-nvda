@@ -36,10 +36,12 @@ class Empty(_message.Message):
     def __init__(self) -> None: ...
 
 class Version(_message.Message):
-    __slots__ = ("version",)
+    __slots__ = ("version", "espeak_ng_version")
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    ESPEAK_NG_VERSION_FIELD_NUMBER: _ClassVar[int]
     version: str
-    def __init__(self, version: _Optional[str] = ...) -> None: ...
+    espeak_ng_version: str
+    def __init__(self, version: _Optional[str] = ..., espeak_ng_version: _Optional[str] = ...) -> None: ...
 
 class VoiceRef(_message.Message):
     __slots__ = ("voice_key",)
@@ -222,10 +224,12 @@ class InstalledVoiceInfo(_message.Message):
     def __init__(self, key: _Optional[str] = ..., model_type: _Optional[str] = ..., name: _Optional[str] = ..., language: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class InstalledVoiceList(_message.Message):
-    __slots__ = ("voices",)
+    __slots__ = ("voices", "damaged")
     VOICES_FIELD_NUMBER: _ClassVar[int]
+    DAMAGED_FIELD_NUMBER: _ClassVar[int]
     voices: _containers.RepeatedCompositeFieldContainer[InstalledVoiceInfo]
-    def __init__(self, voices: _Optional[_Iterable[_Union[InstalledVoiceInfo, _Mapping]]] = ...) -> None: ...
+    damaged: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, voices: _Optional[_Iterable[_Union[InstalledVoiceInfo, _Mapping]]] = ..., damaged: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class InstallVoiceRequest(_message.Message):
     __slots__ = ("key",)

@@ -75,6 +75,8 @@ message Empty {}
 
 message Version {
     string version = 1;
+    // Version of the linked eSpeak NG library; empty when the server is built without it.
+    string espeak_ng_version = 2;
 }
 
 message VoiceRef {
@@ -189,6 +191,8 @@ message InstalledVoiceInfo {
 
 message InstalledVoiceList {
   repeated InstalledVoiceInfo voices = 1;
+  // Keys of voices that were installed but have lost a file; InstallVoice repairs them.
+  repeated string damaged = 2;
 }
 
 message InstallVoiceRequest {
