@@ -2086,6 +2086,40 @@ class TestCatalogRefreshKeepsTheValidCache:
 
         assert cache.read_text() == "the valid cache"
 
+    def test_a_failed_write_keeps_the_cache(self, tmp_path, monkeypatch):
+        cache = tmp_path / "piper-voices.json"
+        cache.write_text("the valid cache")
+        monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
+        entry = {
+            "key": "en_US-amy-low",
+            "name": "\ud800",
+            "quality": "low",
+            "num_speakers": 1,
+            "speaker_id_map": {},
+            "language": {
+                "code": "en_US",
+                "family": "en",
+                "region": "US",
+                "name_native": "English",
+                "name_english": "English",
+                "country_english": "United States",
+            },
+            "files": {"en/amy.onnx": {"size_bytes": 5, "md5_digest": "a"}},
+        }
+        fake_request = _FakeMureq(
+            get_responses=[
+                _FakeResponse(status=200, json_data={"en_US-amy-low": entry}),
+                _FakeResponse(status=200, json_data={}),
+            ]
+        )
+        monkeypatch.setattr(download_infra, "request", fake_request)
+
+        with pytest.raises(UnicodeEncodeError):
+            catalog._refresh_voices_cache()
+
+        assert cache.read_text() == "the valid cache"
+        assert list(tmp_path.iterdir()) == [cache]
+
 
 class TestUnsatisfiableResume:
     def test_a_416_drops_the_partial_voice_file(self, tmp_path, monkeypatch):

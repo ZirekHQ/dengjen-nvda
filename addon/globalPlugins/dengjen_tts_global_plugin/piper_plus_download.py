@@ -28,6 +28,7 @@ from .download_infra import (
     hosting_url,
     stream_to_file,
 )
+from .fs_safety import write_text_atomic as _write_text_atomic
 from .voice_download import PiperVoiceLanguage, PiperVoiceQualityLevel
 
 DEFAULT_PIPER_PLUS_DOWNLOAD_PREFIX = "https://huggingface.co"
@@ -401,18 +402,6 @@ def _link_or_copy_file(src: Path, dst: Path) -> None:
             os.link(src, tmp)
         except OSError:
             shutil.copyfile(src, tmp)
-        os.replace(tmp, dst)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def _write_text_atomic(dst: Path, content: str) -> None:
-    """Atomically write UTF-8 `content` to `dst` via a same-directory temp file."""
-    tmp = dst.with_name(f".{dst.name}.{uuid.uuid4().hex}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        tmp.write_text(content, encoding=_UTF8)
         os.replace(tmp, dst)
     except BaseException:
         tmp.unlink(missing_ok=True)

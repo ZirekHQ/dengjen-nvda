@@ -1,5 +1,6 @@
-"""Path containment and staged installs under the voices folder."""
+"""Path containment, staged installs and atomic writes under the voices folder."""
 
+import os
 import shutil
 import uuid
 from contextlib import contextmanager
@@ -86,6 +87,17 @@ def merge_into(staging, target):
         swap_in(staging, target)
     else:
         staging.rename(target)
+
+
+def write_text_atomic(dst: Path, content: str) -> None:
+    """Atomically write UTF-8 `content` to `dst` via a same-directory temp file."""
+    tmp = dst.with_name(f".{dst.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _copy_if_absent(src, dst):

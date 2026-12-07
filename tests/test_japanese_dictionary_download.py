@@ -210,9 +210,10 @@ class TestDownloaderLifecycle:
             infra._running_downloads, downloader.download_dir, downloader
         )
         downloader.finished_callback.side_effect = RuntimeError("callback failed")
+        download_error = RuntimeError("no network")
 
         with pytest.raises(RuntimeError, match="callback failed"):
-            downloader._on_download_complete(True, None, RuntimeError("no network"))
+            downloader._on_download_complete(True, None, download_error)
 
         assert downloader.download_dir not in infra._running_downloads
 

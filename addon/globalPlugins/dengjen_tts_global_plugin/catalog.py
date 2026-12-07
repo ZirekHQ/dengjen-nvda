@@ -10,6 +10,7 @@ from logHandler import log
 
 from . import DENGJEN_VOICES_DIR, DengjenGrpcBackend, DengjenTextToSpeechSystem, helpers
 from .download_infra import get_with_cert_fallback, hosting_url
+from .fs_safety import write_text_atomic
 from .piper_sources import (
     PIPER_RT_REPO_URL,
     PIPER_RT_REVISION,
@@ -235,8 +236,10 @@ def _refresh_voices_cache():
     }
     # Before the write, so a malformed catalog keeps the last good cache.
     _require_parsable(voice_list)
-    with open(PIPER_VOICES_JSON_LOCAL_CACHE, "w", encoding="utf-8") as file:
-        json.dump(voice_list, file, ensure_ascii=False, indent=2)
+    write_text_atomic(
+        Path(PIPER_VOICES_JSON_LOCAL_CACHE),
+        json.dumps(voice_list, ensure_ascii=False, indent=2),
+    )
 
 
 def get_local_catalog():
