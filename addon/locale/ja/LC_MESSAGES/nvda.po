@@ -41,6 +41,14 @@ msgstr "音声をインストール中"
 msgid "Voice downloaded"
 msgstr "音声のダウンロード完了"
 
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:315
+msgid "This download is already running."
+msgstr ""
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:316
+msgid "Download in progress"
+msgstr ""
+
 #: addon\globalPlugins\dengjen_tts_global_plugin\download_infra.py:282
 msgid "Download failed"
 msgstr "ダウンロード失敗"
@@ -262,6 +270,14 @@ msgid ""
 msgstr ""
 "この音声を削除してもよろしいですか？\n"
 "音声: {name}"
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager_local_install.py
+msgid "Replace voice?"
+msgstr ""
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager_local_install.py
+msgid "Voice {voice} is already installed. Replace it?"
+msgstr ""
 
 #: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager.py:226
 msgid "Remove voice?"

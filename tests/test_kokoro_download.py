@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -50,6 +51,28 @@ class TestBuildKokoroConfig:
         assert len(set(KOKORO_PRESET_NAMES)) == 54
         assert "af_heart" in KOKORO_PRESET_NAMES
         assert "zm_yunyang" in KOKORO_PRESET_NAMES
+
+    def test_preset_names_start_with_language_then_gender(self):
+        language_by_letter = {
+            "a": "American English",
+            "b": "British English",
+            "e": "Spanish",
+            "f": "French",
+            "h": "Hindi",
+            "i": "Italian",
+            "j": "Japanese",
+            "p": "Brazilian Portuguese",
+            "z": "Mandarin",
+        }
+        prefixes = [name.split("_")[0] for name in KOKORO_PRESET_NAMES]
+
+        assert {language for language, _gender in prefixes} == set(language_by_letter)
+        assert {gender for _language, gender in prefixes} == {"f", "m"}
+
+    def test_downloads_the_full_precision_model(self):
+        assert kokoro_download.KOKORO_FULL_PRECISION_MODEL_FILE == "onnx/model.onnx", (
+            "quantized variants crash dengjen-tts-grpc.exe"
+        )
 
 
 def _serve(monkeypatch, body, content_length=None):
@@ -290,7 +313,7 @@ class TestStagedInstall:
             return real_write_text(path, *args, **kwargs)
 
         targets = {
-            "copy": (kokoro_download.shutil, "copy", _disk_full),
+            "copy": (shutil, "copy", _disk_full),
             "metadata": (kokoro_download.voice_metadata, "write", _disk_full),
             "config": (Path, "write_text", write_text),
         }

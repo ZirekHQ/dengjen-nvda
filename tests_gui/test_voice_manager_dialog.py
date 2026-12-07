@@ -43,38 +43,73 @@ def voice_manager(gui_plugin_package):
 
 
 @pytest.fixture
-def no_installed_voices(voice_manager, monkeypatch):
+def installed_module(voice_manager):
+    from dengjen_tts_global_plugin import voice_manager_installed_panel
+
+    return voice_manager_installed_panel
+
+
+@pytest.fixture
+def online_module(voice_manager):
+    from dengjen_tts_global_plugin import voice_manager_online_panel
+
+    return voice_manager_online_panel
+
+
+@pytest.fixture
+def local_install_module(voice_manager):
+    from dengjen_tts_global_plugin import voice_manager_local_install
+
+    return voice_manager_local_install
+
+
+@pytest.fixture
+def preview_module(voice_manager):
+    from dengjen_tts_global_plugin import voice_manager_preview
+
+    return voice_manager_preview
+
+
+@pytest.fixture
+def kokoro_module(voice_manager):
+    from dengjen_tts_global_plugin import voice_manager_kokoro_panel
+
+    return voice_manager_kokoro_panel
+
+
+@pytest.fixture
+def no_installed_voices(installed_module, monkeypatch):
     """load_all_voices_from_nvda_config_dir touches the NVDA config dir;
     pin it to empty so construction never depends on the host machine."""
     monkeypatch.setattr(
-        voice_manager.DengjenTextToSpeechSystem,
+        installed_module.DengjenTextToSpeechSystem,
         "load_all_voices_from_nvda_config_dir",
         classmethod(lambda cls, backend: iter([])),
     )
 
 
 @pytest.fixture
-def espeak_synth(voice_manager, monkeypatch):
+def espeak_synth(installed_module, monkeypatch):
     """A non-dengjen active synth -- the safe default, since a dengjen synth
     would let update_voices_list call synth.terminate()/__init__()."""
     synth = MagicMock()
     synth.name = "espeak"
     synth.voice = "en"
-    monkeypatch.setattr(voice_manager.synthDriverHandler, "getSynth", lambda: synth)
+    monkeypatch.setattr(installed_module.synthDriverHandler, "getSynth", lambda: synth)
     return synth
 
 
 @pytest.fixture
-def offline(voice_manager, monkeypatch, sync_executor):
+def offline(online_module, monkeypatch, sync_executor):
     """No network: patches the Download tab's get_available_voices call and
     its executor. Only page 0 populates at dialog construction, so these
     patches matter when a test switches to page 1 (see
     TestNotebookPageChanged), not at construction time."""
     monkeypatch.setattr(
-        voice_manager.voice_download, "get_available_voices", lambda **kw: []
+        online_module.voice_download, "get_available_voices", lambda **kw: []
     )
     monkeypatch.setattr(
-        voice_manager.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
+        online_module.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
     )
 
 
@@ -164,14 +199,14 @@ class TestInstalledPanelControls:
         assert panel.voices_list.GetFocusedItem() == 0
 
     def test_remove_voice_button_reaches_on_remove_voice(
-        self, panel, voice_manager, monkeypatch, installed_voice
+        self, panel, installed_module, monkeypatch, installed_voice
     ):
 
-        monkeypatch.setattr(voice_manager.shutil, "rmtree", MagicMock())
+        monkeypatch.setattr(installed_module.shutil, "rmtree", MagicMock())
         panel.voices_list.set_objects([installed_voice])
         panel.voices_list.set_focused_item(0)
         _fire_button(panel, panel.remove_voice_button)
-        assert voice_manager.shutil.rmtree.called
+        assert installed_module.shutil.rmtree.called
 
     def test_add_voice_button_reaches_on_install_voice_from_tar(self, panel):
 
@@ -206,31 +241,39 @@ class TestInstallVoiceFromLocalFile:
         finally:
             dialog.Destroy()
 
-    def test_cancel_does_not_install(self, voice_manager, nvda_gui, monkeypatch):
+    def test_cancel_does_not_install(
+        self, voice_manager, local_install_module, nvda_gui, monkeypatch
+    ):
         install = MagicMock()
         monkeypatch.setattr(
-            voice_manager.voice_download, "install_voice_from_tar_archive", install
+            local_install_module.voice_download,
+            "install_voice_from_tar_archive",
+            install,
         )
         voice_manager.install_voice_from_local_file()
         self._complete_dialog("/tmp/whatever.tar.gz", res=wx.ID_CANCEL)
         assert not install.called
 
-    def test_empty_path_does_not_install(self, voice_manager, nvda_gui, monkeypatch):
+    def test_empty_path_does_not_install(
+        self, voice_manager, local_install_module, nvda_gui, monkeypatch
+    ):
         install = MagicMock()
         monkeypatch.setattr(
-            voice_manager.voice_download, "install_voice_from_tar_archive", install
+            local_install_module.voice_download,
+            "install_voice_from_tar_archive",
+            install,
         )
         voice_manager.install_voice_from_local_file()
         self._complete_dialog("")
         assert not install.called
 
     def test_success_calls_on_installed_with_the_voice_key(
-        self, voice_manager, nvda_gui, monkeypatch, tmp_path
+        self, voice_manager, local_install_module, nvda_gui, monkeypatch, tmp_path
     ):
         monkeypatch.setattr(
-            voice_manager.voice_download,
+            local_install_module.voice_download,
             "install_voice_from_tar_archive",
-            lambda filepath, voices_dir: "en_US-amy-low",
+            lambda filepath, voices_dir, confirm_replace: "en_US-amy-low",
         )
         installed = []
         voice_manager.install_voice_from_local_file(on_installed=installed.append)
@@ -241,13 +284,15 @@ class TestInstallVoiceFromLocalFile:
         assert "amy" in gui.messageBox.call_args.args[0]
 
     def test_failure_shows_an_error_and_skips_on_installed(
-        self, voice_manager, nvda_gui, monkeypatch, tmp_path
+        self, voice_manager, local_install_module, nvda_gui, monkeypatch, tmp_path
     ):
-        def _raise(filepath, voices_dir):
+        def _raise(filepath, voices_dir, confirm_replace):
             raise ValueError("corrupt archive")
 
         monkeypatch.setattr(
-            voice_manager.voice_download, "install_voice_from_tar_archive", _raise
+            local_install_module.voice_download,
+            "install_voice_from_tar_archive",
+            _raise,
         )
         installed = []
         voice_manager.install_voice_from_local_file(on_installed=installed.append)
@@ -331,7 +376,7 @@ class TestOnlinePanelControls:
         assert panel.language_choice.GetSelection() == wx.NOT_FOUND
 
     def test_refresh_button_forces_an_online_lookup(
-        self, panel, voice_manager, monkeypatch, sync_executor
+        self, panel, online_module, monkeypatch, sync_executor
     ):
         calls = []
 
@@ -340,12 +385,12 @@ class TestOnlinePanelControls:
             return []
 
         monkeypatch.setattr(
-            voice_manager.voice_download,
+            online_module.voice_download,
             "get_available_voices",
             fake_get_available_voices,
         )
         monkeypatch.setattr(
-            voice_manager.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
+            online_module.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
         )
 
         refresh_btn = _find_child_of_type(panel, wx.Button)
@@ -353,28 +398,28 @@ class TestOnlinePanelControls:
         assert calls == [{"force_online": True}]
 
     def test_the_wait_toast_it_raises_can_be_dismissed(
-        self, panel, voice_manager, monkeypatch
+        self, panel, online_module, monkeypatch
     ):
 
         captured = {}
         monkeypatch.setattr(
-            voice_manager, "AsyncSnakDialog", lambda **kwargs: captured.update(kwargs)
+            online_module, "AsyncSnakDialog", lambda **kwargs: captured.update(kwargs)
         )
         panel.populate_list(force_online=True)
         assert captured["dismiss_callback"]() is True
 
     def test_play_remote_mp3_fetches_through_the_cert_fallback_and_plays_the_decoded_audio(
-        self, voice_manager, monkeypatch
+        self, voice_manager, preview_module, monkeypatch
     ):
         fetched, played = [], []
         response = SimpleNamespace(body=b"mp3", raise_for_status=lambda: None)
         monkeypatch.setattr(
-            voice_manager.download_infra,
+            preview_module.download_infra,
             "get_with_cert_fallback",
             lambda url: fetched.append(url) or response,
         )
         monkeypatch.setattr(
-            voice_manager,
+            preview_module,
             "miniaudio",
             SimpleNamespace(
                 decode=lambda body, **kwargs: body,
@@ -383,7 +428,7 @@ class TestOnlinePanelControls:
             raising=False,
         )
         monkeypatch.setattr(
-            voice_manager.winsound,
+            preview_module.winsound,
             "PlaySound",
             lambda path, flags: played.append(("play", path)),
         )
@@ -394,11 +439,11 @@ class TestOnlinePanelControls:
         assert [kind for kind, _ in played] == ["wav", "play"]
 
     def test_preview_button_reaches_on_preview(
-        self, panel, voice_manager, monkeypatch, sync_executor, online_voices
+        self, panel, online_module, monkeypatch, sync_executor, online_voices
     ):
-        monkeypatch.setattr(voice_manager.aio.ENGINE, "executor", sync_executor)
+        monkeypatch.setattr(online_module.aio.ENGINE, "executor", sync_executor)
         calls = []
-        monkeypatch.setattr(voice_manager, "play_remote_mp3", calls.append)
+        monkeypatch.setattr(online_module, "play_remote_mp3", calls.append)
         selected_voice = online_voices[0]
         panel.voices_list.set_objects([selected_voice])
         panel.voices_list.set_focused_item(0)
@@ -410,16 +455,16 @@ class TestOnlinePanelControls:
         assert "Preview" in panel.preview_btn.GetLabel()
 
     def test_preview_button_resets_state_when_the_engine_is_shut_down(
-        self, panel, voice_manager, monkeypatch, online_voices
+        self, panel, online_module, monkeypatch, online_voices
     ):
 
         class _RejectingExecutor:
             def submit(self, fn, *args, **kwargs):
                 raise RuntimeError("executor is shut down")
 
-        monkeypatch.setattr(voice_manager.aio.ENGINE, "executor", _RejectingExecutor())
+        monkeypatch.setattr(online_module.aio.ENGINE, "executor", _RejectingExecutor())
         calls = []
-        monkeypatch.setattr(voice_manager, "play_remote_mp3", calls.append)
+        monkeypatch.setattr(online_module, "play_remote_mp3", calls.append)
         selected_voice = online_voices[0]
         panel.voices_list.set_objects([selected_voice])
         panel.voices_list.set_focused_item(0)
@@ -429,12 +474,12 @@ class TestOnlinePanelControls:
         assert "Preview" in panel.preview_btn.GetLabel()
 
     def test_download_std_button_reaches_on_download(
-        self, panel, voice_manager, monkeypatch, online_voices
+        self, panel, online_module, monkeypatch, online_voices
     ):
 
         downloader_cls = MagicMock()
         monkeypatch.setattr(
-            voice_manager.voice_download, "PiperVoiceDownloader", downloader_cls
+            online_module.voice_download, "PiperVoiceDownloader", downloader_cls
         )
         panel.voices_list.set_objects([online_voices[0]])
         panel.voices_list.set_focused_item(0)
@@ -443,11 +488,11 @@ class TestOnlinePanelControls:
         assert downloader_cls.return_value.download.called
 
     def test_download_rt_button_reaches_on_download_rt(
-        self, panel, voice_manager, monkeypatch, online_voices
+        self, panel, online_module, monkeypatch, online_voices
     ):
         downloader_cls = MagicMock()
         monkeypatch.setattr(
-            voice_manager.voice_download, "PiperRTVoiceDownloader", downloader_cls
+            online_module.voice_download, "PiperRTVoiceDownloader", downloader_cls
         )
         panel.voices_list.set_objects([online_voices[0]])
         panel.voices_list.set_focused_item(0)
@@ -462,16 +507,16 @@ class TestKokoroJapaneseDictionary:
         return dialog.notebookCtrl.GetPage(2)
 
     def test_the_dictionary_button_starts_the_dictionary_download(
-        self, panel, voice_manager, monkeypatch
+        self, panel, kokoro_module, monkeypatch
     ):
         downloader = MagicMock()
         monkeypatch.setattr(
-            voice_manager.japanese_dictionary_download,
+            kokoro_module.japanese_dictionary_download,
             "JapaneseDictionaryDownloader",
             downloader,
         )
         monkeypatch.setattr(
-            voice_manager.japanese_dictionary_download,
+            kokoro_module.japanese_dictionary_download,
             "is_installed",
             lambda _dictionary_dir: False,
         )
@@ -484,10 +529,10 @@ class TestKokoroJapaneseDictionary:
         assert panel.dictionary_btn.IsThisEnabled() is False
 
     def test_an_installed_dictionary_disables_its_button(
-        self, panel, voice_manager, monkeypatch
+        self, panel, kokoro_module, monkeypatch
     ):
         monkeypatch.setattr(
-            voice_manager.japanese_dictionary_download,
+            kokoro_module.japanese_dictionary_download,
             "is_installed",
             lambda _dictionary_dir: True,
         )
@@ -498,10 +543,10 @@ class TestKokoroJapaneseDictionary:
         assert panel.dictionary_status_label.GetLabel() == "Already installed"
 
     def test_a_missing_dictionary_enables_its_button(
-        self, panel, voice_manager, monkeypatch
+        self, panel, kokoro_module, monkeypatch
     ):
         monkeypatch.setattr(
-            voice_manager.japanese_dictionary_download,
+            kokoro_module.japanese_dictionary_download,
             "is_installed",
             lambda _dictionary_dir: False,
         )
@@ -603,7 +648,7 @@ class TestKeyboardAccess:
 
 class TestNotebookPageChanged:
     def test_switching_to_the_download_tab_reaches_its_populate_list(
-        self, dialog, voice_manager, monkeypatch, sync_executor, online_voices
+        self, dialog, online_module, monkeypatch, sync_executor, online_voices
     ):
         calls = []
 
@@ -612,12 +657,12 @@ class TestNotebookPageChanged:
             return online_voices
 
         monkeypatch.setattr(
-            voice_manager.voice_download,
+            online_module.voice_download,
             "get_available_voices",
             fake_get_available_voices,
         )
         monkeypatch.setattr(
-            voice_manager.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
+            online_module.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
         )
         online_panel = dialog.notebookCtrl.GetPage(1)
 

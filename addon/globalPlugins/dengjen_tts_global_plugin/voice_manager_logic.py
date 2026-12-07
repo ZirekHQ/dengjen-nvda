@@ -1,19 +1,18 @@
 """wx-free decisions behind the voice manager UI.
 
-Imports nothing from wx, gui, winsound, miniaudio or synthDriverHandler, so
-this module is importable and testable on any platform. voice_manager.py
-keeps the widgets and the side effects; the branches it takes live here.
+Imports nothing from wx, gui, winsound, miniaudio or synthDriverHandler, so the module
+is importable and testable on any platform.
 """
-
-from __future__ import annotations
 
 import dataclasses
 import operator
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 DENGJEN_SYNTH_NAME = "dengjen_neural_voices"
 
 
-def installed_voice_display_name(voice) -> str:
+def installed_voice_display_name(voice: Any) -> str:
     return f"{voice.name} ({voice.variant})"
 
 
@@ -26,25 +25,27 @@ def voice_id_from_key(voice_key: str) -> str:
 
 
 def is_active_voice(synth_name: str, synth_voice: str, voice_key: str) -> bool:
+    """The voice in use, in either variant, cannot be removed."""
     return synth_name == DENGJEN_SYNTH_NAME and synth_voice == voice_id_from_key(
         voice_key
     )
 
 
-def group_voices_by_language(voices) -> tuple[list, dict]:
-    lang_to_voices: dict = {}
+def group_voices_by_language(
+    voices: Iterable[Any],
+) -> tuple[list[Any], dict[Any, list[Any]]]:
+    by_language: dict[Any, list[Any]] = {}
     for voice in voices:
-        lang_to_voices.setdefault(voice.language, []).append(voice)
-    for vlist in lang_to_voices.values():
-        vlist.sort(key=operator.attrgetter("key"))
-    languages = sorted(lang_to_voices.keys(), key=operator.attrgetter("name_english"))
-    return languages, lang_to_voices
+        by_language.setdefault(voice.language, []).append(voice)
+    for group in by_language.values():
+        group.sort(key=operator.attrgetter("key"))
+    languages = sorted(by_language, key=operator.attrgetter("name_english"))
+    return languages, by_language
 
 
-def first_language_index(languages, family: str) -> int | None:
+def first_language_index(languages: Sequence[Any], family: str | None) -> int | None:
     return next(
-        (i for i, language in enumerate(languages) if language.family == family),
-        None,
+        (i for i, language in enumerate(languages) if language.family == family), None
     )
 
 
@@ -55,8 +56,8 @@ class InstalledListState:
     is_dengjen_synth: bool
 
 
-def installed_list_state(voices, synth_name: str) -> InstalledListState:
-
+def installed_list_state(voices: Sequence[Any], synth_name: str) -> InstalledListState:
+    """Remove needs two voices. The synth test is a substring match, unlike is_active_voice."""
     return InstalledListState(
         buttons_enabled=bool(voices),
         remove_enabled=len(voices) >= 2,
@@ -69,14 +70,15 @@ class DownloadButtonState:
     std_enabled: bool
     rt_enabled: bool
     speaker_enabled: bool
-    speakers: tuple
+    speakers: tuple[Any, ...]
 
 
-def download_button_state(voice) -> DownloadButtonState:
+def download_button_state(voice: Any) -> DownloadButtonState:
+    """A variant that is installed cannot be downloaded again."""
     multi_speaker = voice.num_speakers > 1
     return DownloadButtonState(
         std_enabled=not voice.standard_variant_installed,
         rt_enabled=voice.has_rt_variant and not voice.fast_variant_installed,
         speaker_enabled=multi_speaker,
-        speakers=tuple(voice.speaker_id_map.keys()) if multi_speaker else (),
+        speakers=tuple(voice.speaker_id_map) if multi_speaker else (),
     )

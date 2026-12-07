@@ -8,6 +8,7 @@ installed dictionary. Network is never exercised.
 import hashlib
 import io
 import os
+import sys
 import tarfile
 from contextlib import contextmanager
 from unittest.mock import MagicMock
@@ -190,6 +191,31 @@ class TestDownloaderLifecycle:
 
         downloader.success_callback.assert_called_once()
         downloader.finished_callback.assert_called_once()
+
+    def test_a_refused_duplicate_still_reports_finished(self, downloader, monkeypatch):
+        infra = sys.modules[download.BaseVoiceDownloader.__module__]
+        running = MagicMock()
+        monkeypatch.setitem(infra._running_downloads, downloader.download_dir, running)
+
+        downloader.download()
+
+        running.progress_dialog.Raise.assert_called_once()
+        downloader.finished_callback.assert_called_once()
+
+    def test_a_raising_finished_callback_still_frees_the_folder(
+        self, downloader, monkeypatch
+    ):
+        infra = sys.modules[download.BaseVoiceDownloader.__module__]
+        monkeypatch.setitem(
+            infra._running_downloads, downloader.download_dir, downloader
+        )
+        downloader.finished_callback.side_effect = RuntimeError("callback failed")
+        download_error = RuntimeError("no network")
+
+        with pytest.raises(RuntimeError, match="callback failed"):
+            downloader._on_download_complete(True, None, download_error)
+
+        assert downloader.download_dir not in infra._running_downloads
 
 
 class TestDownloadArchive:

@@ -180,6 +180,8 @@ class TestCertVerificationFallback:
         download_infra._fallback_ssl_context.cache_clear()
         context = download_infra._fallback_ssl_context()
         assert isinstance(context, ssl.SSLContext)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
 
 
 class TestResumablePartialSize:
@@ -213,7 +215,11 @@ class TestStreamToFileResume:
     def test_appends_and_extends_the_hash_when_the_server_sends_206(self, tmp_path):
         target = tmp_path / "voice.onnx"
         target.write_bytes(b"already-")
-        response = _FakeResponse(status=206, body=b"downloaded")
+        response = _FakeResponse(
+            status=206,
+            headers={"Content-Range": "bytes 8-17/18"},
+            body=b"downloaded",
+        )
         hasher = hashlib.md5(usedforsecurity=False)
 
         download_infra.stream_to_file(
@@ -235,6 +241,25 @@ class TestStreamToFileResume:
 
         assert target.read_bytes() == b"full-body"
         assert hasher.hexdigest() == hashlib.md5(b"full-body").hexdigest()
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{}, {"Content-Range": "bytes 0-9/18"}],
+        ids=["no-content-range", "wrong-offset"],
+    )
+    def test_a_rejected_resume_drops_the_partial_so_a_retry_starts_fresh(
+        self, tmp_path, headers
+    ):
+        target = tmp_path / "voice.onnx"
+        target.write_bytes(b"already-")
+        response = _FakeResponse(status=206, headers=headers, body=b"downloaded")
+
+        with pytest.raises(RuntimeError):
+            download_infra.stream_to_file(
+                response, str(target), 18, MagicMock(), resume_offset=8
+            )
+
+        assert not target.exists()
 
 
 class TestFollowRedirectsRangeSupport:
