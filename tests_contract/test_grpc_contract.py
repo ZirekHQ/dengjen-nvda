@@ -32,6 +32,8 @@ from tests_contract.conftest import BIN_DIRECTORY, GRPC_SERVER_EXE
 
 STARTUP_TIMEOUT = 15
 STARTUP_POLL_INTERVAL = 0.5
+AUTH_TOKEN = "contract-test-token"
+AUTH_METADATA = (("authorization", f"Bearer {AUTH_TOKEN}"),)
 
 _LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
 
@@ -69,6 +71,7 @@ def grpc_server():
             "DENGJEN_GRPC_SERVER_PORT": "0",
             "DENGJEN_ESPEAKNG_DATA_DIRECTORY": espeakng_data_dir,
             "DENGJEN_GRPC": "info",
+            "DENGJEN_GRPC_AUTH_TOKEN": AUTH_TOKEN,
         }
     )
 
@@ -106,7 +109,9 @@ def grpc_server():
         if process.poll() is not None:
             break
         try:
-            stub.GetDengjenVersion(msgs.Empty(), timeout=STARTUP_POLL_INTERVAL)
+            stub.GetDengjenVersion(
+                msgs.Empty(), timeout=STARTUP_POLL_INTERVAL, metadata=AUTH_METADATA
+            )
             ready = True
             break
         except grpc.RpcError as exc:
@@ -140,7 +145,7 @@ def grpc_server():
 
 class TestVersionHandshake:
     def test_get_dengjen_version_returns_a_non_empty_version_string(self, grpc_server):
-        response = grpc_server.GetDengjenVersion(msgs.Empty())
+        response = grpc_server.GetDengjenVersion(msgs.Empty(), metadata=AUTH_METADATA)
         assert isinstance(response.version, str)
         assert response.version.strip() != ""
 
@@ -182,7 +187,9 @@ class TestVoiceSynthesis:
         self, grpc_server, downloaded_voice
     ):
         voice_info = grpc_server.LoadVoice(
-            msgs.VoiceConfigLocation(path=downloaded_voice), timeout=CALL_TIMEOUT
+            msgs.VoiceConfigLocation(path=downloaded_voice),
+            timeout=CALL_TIMEOUT,
+            metadata=AUTH_METADATA,
         )
         assert voice_info.voice_key
         assert voice_info.audio.sample_rate > 0
@@ -190,7 +197,11 @@ class TestVoiceSynthesis:
         utterance = msgs.SynthesisRequest(
             voice_key=voice_info.voice_key, text="xin chào"
         )
-        frames = list(grpc_server.SynthesizeUtterance(utterance, timeout=CALL_TIMEOUT))
+        frames = list(
+            grpc_server.SynthesizeUtterance(
+                utterance, timeout=CALL_TIMEOUT, metadata=AUTH_METADATA
+            )
+        )
 
         assert frames, "expected at least one audio frame from SynthesizeUtterance"
         assert sum(len(frame.audio_bytes) for frame in frames) > 0
