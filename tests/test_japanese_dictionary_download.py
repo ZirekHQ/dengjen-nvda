@@ -272,6 +272,37 @@ class TestDownloadArchive:
 
         assert not target.exists()
 
+    def test_accepts_a_body_of_exactly_the_pinned_size(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            download, "follow_redirects", self._fake_follow_redirects(b"abc")
+        )
+        monkeypatch.setattr(download, "EXPECTED_SIZE", 3)
+        target = tmp_path / "a.tar.gz"
+
+        download.download_archive(target, lambda _percent: None)
+
+        assert target.read_bytes() == b"abc"
+
+    def test_stops_a_body_larger_than_the_pinned_size(self, tmp_path, monkeypatch):
+        chunks = iter([b"ab", b"cd", b"ef", b""])
+
+        @contextmanager
+        def follow_redirects(url, label, headers=None, **_kwargs):
+            response = MagicMock(status=200)
+            response.getheader.return_value = "0"
+            response.read.side_effect = lambda _size: next(chunks)
+            yield response
+
+        monkeypatch.setattr(download, "follow_redirects", follow_redirects)
+        monkeypatch.setattr(download, "EXPECTED_SIZE", 3)
+        target = tmp_path / "a.tar.gz"
+
+        with pytest.raises(RuntimeError, match="3-byte limit"):
+            download.download_archive(target, lambda _percent: None)
+
+        assert not target.exists()
+        assert list(chunks) == [b"ef", b""]
+
 
 class TestCatalog:
     def test_reports_installed_only_with_the_dictionary_metadata(

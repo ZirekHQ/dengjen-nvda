@@ -115,8 +115,10 @@ class PiperPlusModelSpec:
     commit: str
     onnx_path: str
     onnx_sha256: str
+    onnx_size: int
     config_path: str
     config_sha256: str
+    config_size: int
     phoneme_type: str
     languages: tuple[str, ...]
     description: str
@@ -132,6 +134,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="5289e9b6eaf21080803b7fe1c4dc85b5491d4c216121207a41df18dd5f68e5d7",
         config_path=_CONFIG_JSON_FILENAME,
         config_sha256="516058f405ec914140f34832a9d8bb5d8272ba62af9bc7ffb29349715a539780",
+        onnx_size=39_652_717,
+        config_size=6_901,
         phoneme_type=_PHONEME_TYPE_MULTILINGUAL,
         languages=_ALL_SIX_LANGUAGE_CODES,
         description="Piper-Plus Tsukuyomi-chan 6-language neural voice (FP16)",
@@ -144,6 +148,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="5fcef335c2bd69a4d2b5512e46d971427a653bf252097e2fb73618e7a584f331",
         config_path="releases/zs-v1/tsukuyomi.onnx.json",
         config_sha256="055a837f6b77294789f8600ec0d0d6183b128e99023dca20f20f7f662b881b8b",
+        onnx_size=40_048_610,
+        config_size=6_517,
         phoneme_type=_PHONEME_TYPE_MULTILINGUAL,
         languages=_ALL_SIX_LANGUAGE_CODES,
         description="Piper-Plus Tsukuyomi-chan zero-shot v1 neural voice",
@@ -156,6 +162,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="5ebc51dbf897238523f3df0d6e0f6c93033bc5cda3f8602a8379ebe2a4738c42",
         config_path=_CONFIG_JSON_FILENAME,
         config_sha256="3c613dacf139349c20159433559b2e94e6364e9a340d95245f3de6006f453fcc",
+        onnx_size=39_652_717,
+        config_size=5_912,
         phoneme_type=_PHONEME_TYPE_MULTILINGUAL,
         languages=_ALL_SIX_LANGUAGE_CODES,
         description="Piper-Plus CSS10 Japanese 6-language neural voice (FP16)",
@@ -168,6 +176,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="97952c17fd60d47c4db2a6bf3903184df2054b6fa97396c971102bc60a9f135f",
         config_path=_CONFIG_JSON_FILENAME,
         config_sha256="26dfa6f0e82ad64c3334b0e34d765cca29ddd20f23df22ac33748fff0ea3e17f",
+        onnx_size=39_414_322,
+        config_size=5_898,
         phoneme_type=_PHONEME_TYPE_MULTILINGUAL,
         languages=_ALL_SIX_LANGUAGE_CODES,
         description="Piper-Plus Mera 6-language neural voice",
@@ -180,6 +190,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="e9860701a941db02149c7cfbe19cfb578c235c5e25020f1f592131d9b3b30f84",
         config_path="releases/zs-v1/base.onnx.json",
         config_sha256="d085681edaa5029c54ea8329f3f23ed347ba46ca15cd80e766de9a6a643dafc0",
+        onnx_size=40_777_457,
+        config_size=6_417,
         phoneme_type=_PHONEME_TYPE_MULTILINGUAL,
         languages=_ALL_SIX_LANGUAGE_CODES,
         description="Piper-Plus Base 6-language foundation neural voice",
@@ -192,6 +204,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="fbcd0186e04e9eb9014c32d61892b687a9d218e679fb22ecc7819a686cdc2bea",
         config_path="css10_ja_full_evaluation/css10_ja_epoch299.onnx.json",
         config_sha256="349d405d093a41e5c043a9ee90f309daae02b09d7d5db3d8814259e5e1af0077",
+        onnx_size=63_360_145,
+        config_size=2_718,
         phoneme_type="openjtalk",
         languages=("ja_JP",),
         description="Piper-Plus CSS10 Japanese OpenJTalk neural voice",
@@ -204,6 +218,8 @@ PIPER_PLUS_MODELS: tuple[PiperPlusModelSpec, ...] = (
         onnx_sha256="b51b96a756e6514ff725b4c4aebf244a37dc985047c341b0348108c10e904674",
         config_path="my_ljspeech_piper_voice.onnx.json",
         config_sha256="ae4dae9f66fb325b548522a5f4dce2dcb13d319200e50097ab3a629258e86413",
+        onnx_size=63_516_050,
+        config_size=7_104,
         phoneme_type="espeak",
         languages=("en_US",),
         description="Piper-Plus LJSpeech English neural voice",
@@ -352,8 +368,13 @@ def _download_to_file(
     expected_sha256: str,
     target_path: Path,
     progress_callback=None,
+    *,
+    max_bytes: int,
 ) -> None:
-    """Stream a pinned model asset to `target_path` and verify its SHA-256 digest."""
+    """Stream a pinned model asset to `target_path` and verify its SHA-256 digest.
+
+    A body larger than `max_bytes` raises RuntimeError and leaves no file.
+    """
     prefix = hosting_url(
         "piper_plus_download_prefix", DEFAULT_PIPER_PLUS_DOWNLOAD_PREFIX
     )
@@ -365,7 +386,9 @@ def _download_to_file(
     )
     with follow_redirects(url, label, sha256_checked=True) as response:
         total_size = _parse_content_length(response.getheader("Content-Length", 0))
-        stream_to_file(response, target_path, total_size, on_progress)
+        stream_to_file(
+            response, target_path, total_size, on_progress, max_bytes=max_bytes
+        )
     _verify_downloaded_file(target_path, label, total_size, expected_sha256)
 
 
@@ -544,16 +567,20 @@ class PiperPlusVoiceDownloader(BaseVoiceDownloader):
             result[_MODEL_ONNX_FILENAME] = cached_onnx
         else:
             files_to_download.append(
-                (_MODEL_ONNX_FILENAME, spec.onnx_path, spec.onnx_sha256)
+                (_MODEL_ONNX_FILENAME, spec.onnx_path, spec.onnx_sha256, spec.onnx_size)
             )
         files_to_download.append(
-            (_CONFIG_JSON_FILENAME, spec.config_path, spec.config_sha256)
+            (
+                _CONFIG_JSON_FILENAME,
+                spec.config_path,
+                spec.config_sha256,
+                spec.config_size,
+            )
         )
         total_files = len(files_to_download)
         download_dir = Path(self.download_dir)
-        for files_done, (result_key, relative_path, expected_sha256) in enumerate(
-            files_to_download, start=1
-        ):
+        for files_done, download in enumerate(files_to_download, start=1):
+            result_key, relative_path, expected_sha256, size = download
             self._report_progress(
                 int((files_done - 1) / total_files * 100),
                 _("Downloading file: {file}").format(file=relative_path),
@@ -565,6 +592,7 @@ class PiperPlusVoiceDownloader(BaseVoiceDownloader):
                 expected_sha256,
                 target_path,
                 progress_callback=self._file_progress_callback(files_done, total_files),
+                max_bytes=size,
             )
             result[result_key] = target_path
             self.update_progress(int(files_done / total_files * 100))

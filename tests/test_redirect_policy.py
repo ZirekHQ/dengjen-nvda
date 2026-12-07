@@ -179,7 +179,11 @@ class TestDownloadsWithASha256Check:
         serve(_redirect(HTTP_URL), _ok())
 
         piper_plus_download._download_to_file(
-            spec, spec.config_path, BODY_SHA256, tmp_path / "c.json"
+            spec,
+            spec.config_path,
+            BODY_SHA256,
+            tmp_path / "c.json",
+            max_bytes=spec.config_size,
         )
 
         assert (tmp_path / "c.json").read_bytes() == BODY

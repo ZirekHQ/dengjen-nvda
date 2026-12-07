@@ -145,14 +145,16 @@ class TestDownloadToFileAndCaching:
         monkeypatch.setattr(
             piper_plus_download,
             "stream_to_file",
-            lambda _resp, target_file, _size, _cb: Path(target_file).write_bytes(
+            lambda _resp, target_file, _size, _cb, **_kw: Path(target_file).write_bytes(
                 payload
             ),
         )
         target = tmp_path / "model.onnx"
 
         with pytest.raises(RuntimeError, match="size"):
-            piper_plus_download._download_to_file(spec, spec.onnx_path, digest, target)
+            piper_plus_download._download_to_file(
+                spec, spec.onnx_path, digest, target, max_bytes=spec.onnx_size
+            )
 
         assert not target.exists()
 
@@ -167,7 +169,7 @@ class TestDownloadToFileAndCaching:
             self._fake_follow_redirects("not-a-number"),
         )
 
-        def _fake_stream(_resp, target_file, total_size, cb):
+        def _fake_stream(_resp, target_file, total_size, cb, **_kw):
             assert total_size == 0
             cb(50)
             Path(target_file).write_bytes(b"corrupted")
@@ -183,6 +185,7 @@ class TestDownloadToFileAndCaching:
                 "0" * 64,
                 target,
                 progress_callback=progress_seen.append,
+                max_bytes=spec.onnx_size,
             )
 
         assert progress_seen == [50]
@@ -205,14 +208,18 @@ class TestDownloadToFileAndCaching:
         monkeypatch.setattr(
             piper_plus_download,
             "stream_to_file",
-            lambda _resp, target_file, _size, cb: (
+            lambda _resp, target_file, _size, cb, **_kw: (
                 cb(100),
                 Path(target_file).write_bytes(payload),
             ),
         )
 
         piper_plus_download._download_to_file(
-            spec, spec.config_path, digest, tmp_path / "cfg.json"
+            spec,
+            spec.config_path,
+            digest,
+            tmp_path / "cfg.json",
+            max_bytes=spec.config_size,
         )
 
         assert seen == [
@@ -264,7 +271,9 @@ class TestDownloadToFileAndCaching:
 
         downloaded_paths = []
 
-        def _fake_download(_spec, rel_path, sha, target_path, progress_callback=None):
+        def _fake_download(
+            _spec, rel_path, sha, target_path, progress_callback=None, **_kw
+        ):
             downloaded_paths.append((rel_path, sha))
             progress_callback(100)
             Path(target_path).write_text('{"phoneme_type": "multilingual"}')
@@ -316,6 +325,89 @@ class TestDownloadToFileAndCaching:
 
         cached = piper_plus_download._find_cached_sibling_onnx(spec, voices_root)
         assert cached == good_onnx
+
+
+class TestDownloadSizeCaps:
+    """A body larger than the pinned asset size stops the download."""
+
+    _CHUNK = 4096
+
+    @pytest.mark.parametrize(
+        "asset, pinned_size",
+        [("model.onnx", 39_652_717), ("config.json", 6_901)],
+    )
+    def test_stops_a_body_larger_than_the_pinned_size(
+        self, tmp_path, monkeypatch, asset, pinned_size
+    ):
+        served = []
+
+        def _read(_size):
+            if sum(served) > pinned_size + 3 * self._CHUNK:
+                return b""
+            served.append(self._CHUNK)
+            return bytes(self._CHUNK)
+
+        @contextmanager
+        def follow_redirects(url, label, headers=None, **_kwargs):
+            response = MagicMock(status=200)
+            response.getheader.return_value = None
+            response.read.side_effect = _read
+            yield response
+
+        monkeypatch.setattr(piper_plus_download, "follow_redirects", follow_redirects)
+        cached = tmp_path / "cached.onnx" if asset == "config.json" else None
+        monkeypatch.setattr(
+            piper_plus_download, "_find_cached_sibling_onnx", lambda *_: cached
+        )
+        voice = get_all_piper_plus_voices(tmp_path)[0]
+        downloader = PiperPlusVoiceDownloader(voice, success_callback=lambda: None)
+        downloader.download_dir = str(tmp_path / "dl")
+        downloader.update_progress = lambda _pct: None
+        downloader._report_progress = lambda _pct, _msg: None
+
+        with pytest.raises(RuntimeError, match=f"{pinned_size}-byte limit"):
+            downloader._download_work()
+
+        assert not (tmp_path / "dl" / asset).exists()
+        assert sum(served) <= pinned_size + self._CHUNK
+
+    def test_accepts_a_body_of_exactly_the_limit(self, tmp_path, monkeypatch):
+        payload = b"abcd"
+        chunks = iter([payload, b""])
+
+        @contextmanager
+        def follow_redirects(url, label, headers=None, **_kwargs):
+            response = MagicMock(status=200)
+            response.getheader.return_value = str(len(payload))
+            response.read.side_effect = lambda _size: next(chunks)
+            yield response
+
+        monkeypatch.setattr(piper_plus_download, "follow_redirects", follow_redirects)
+        spec = PIPER_PLUS_MODELS[0]
+        target = tmp_path / "model.onnx"
+
+        piper_plus_download._download_to_file(
+            spec,
+            spec.onnx_path,
+            hashlib.sha256(payload).hexdigest(),
+            target,
+            max_bytes=len(payload),
+        )
+
+        assert target.read_bytes() == payload
+
+    def test_pins_the_size_of_every_model_asset(self):
+        sizes = {m.model_id: (m.onnx_size, m.config_size) for m in PIPER_PLUS_MODELS}
+
+        assert sizes == {
+            "tsukuyomi_chan": (39_652_717, 6_901),
+            "tsukuyomi_zs": (40_048_610, 6_517),
+            "css10_ja_6lang": (39_652_717, 5_912),
+            "mera_multilingual": (39_414_322, 5_898),
+            "piper_plus_base": (40_777_457, 6_417),
+            "css10_ja": (63_360_145, 2_718),
+            "piper_ljspeech": (63_516_050, 7_104),
+        }
 
 
 class TestPiperPlusVoiceDownloaderInstall:
@@ -766,7 +858,7 @@ class TestPiperPlusVoiceDownloaderInstall:
         downloader.update_progress = reported.append
         downloader._report_progress = lambda pct, _msg: reported.append(pct)
 
-        def _fake_download(_spec, rel, sha, target_path, progress_callback=None):
+        def _fake_download(_spec, rel, sha, target_path, progress_callback=None, **_kw):
             seen_downloads.append((rel, sha))
             progress_callback(50)
             Path(target_path).write_bytes(b"ok")
