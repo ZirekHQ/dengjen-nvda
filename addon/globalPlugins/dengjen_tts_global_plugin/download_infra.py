@@ -221,8 +221,9 @@ def stream_to_file(
     A resume is honored only when the server answers 206 starting at
     `resume_offset`; a 206 that answers a resume request any other way raises
     RuntimeError and leaves the file as it was. A 200 despite a Range request
-    carries the whole body, so the partial bytes are discarded. `max_bytes` caps the file size, resumed bytes included:
-    a larger body deletes the file and raises RuntimeError.
+    carries the whole body, so the partial bytes are discarded. `max_bytes` caps
+    the file size, resumed bytes included: a larger body deletes the file and
+    raises RuntimeError.
     """
     is_resuming = resume_offset > 0 and response.status == 206
     if is_resuming:
