@@ -213,7 +213,11 @@ class TestStreamToFileResume:
     def test_appends_and_extends_the_hash_when_the_server_sends_206(self, tmp_path):
         target = tmp_path / "voice.onnx"
         target.write_bytes(b"already-")
-        response = _FakeResponse(status=206, body=b"downloaded")
+        response = _FakeResponse(
+            status=206,
+            headers={"Content-Range": "bytes 8-17/18"},
+            body=b"downloaded",
+        )
         hasher = hashlib.md5(usedforsecurity=False)
 
         download_infra.stream_to_file(

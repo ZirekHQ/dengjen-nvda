@@ -1,14 +1,13 @@
-"""Backend-agnostic voice-download machinery: redirect following, TLS
-trust-store-gap fallback, and resumable disk streaming. Shared by
-voice_download.py (Piper) and kokoro_download.py (Kokoro) -- neither format
-is relevant to any of the code in this file.
+"""Backend-agnostic voice-download machinery: mirror validation, TLS trust-store-gap
+fallback, redirect following, resumable disk streaming, and the shared
+download/install/progress-dialog workflow of the voice downloaders.
 
-Also holds BaseVoiceDownloader, the shared download/install/progress-dialog
-workflow both backends' downloader classes subclass -- the only part of this
-module that imports wx, gui, and core."""
+Only `BaseVoiceDownloader` touches wx, gui and core.
+"""
 
 import math
 import os
+import re
 import shutil
 import ssl
 import urllib.parse
@@ -16,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from functools import lru_cache, partial
 from http.client import HTTPException
+from pathlib import Path
 
 import addonHandler
 import core
@@ -38,9 +38,11 @@ REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 REDIRECT_LIMIT = 5
 DOWNLOAD_CHUNK_SIZE = 4096
 CACERT_PATH = os.path.join(helpers.LIB_DIRECTORY, "cacert.pem")
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-\d+/(?:\d+|\*)")
 
 
-def _is_https_url_with_host(url):
+# A mirror override is used only when it is an https URL with a host.
+def _is_https_url_with_host(url: str) -> bool:
     try:
         parsed = urllib.parse.urlsplit(url)
     except ValueError:
@@ -49,7 +51,11 @@ def _is_https_url_with_host(url):
 
 
 def normalize_hosting_url(override, default):
-    """Return the override trimmed of whitespace and trailing slashes. Return `default` when it is blank, or when it is not an https URL with a host (logging a warning)."""
+    """Return the override without surrounding whitespace and trailing slashes.
+
+    Returns `default` when the override is blank, or is not an https URL with a
+    host (a warning is logged in that case).
+    """
     candidate = (override or "").strip().rstrip("/")
     if not candidate:
         return default
@@ -65,56 +71,57 @@ def hosting_url(setting, default):
     return normalize_hosting_url(DengjenConfig["hosting"].get(setting), default)
 
 
+# A certificate-verification failure is retried once with the vendored
+# CA bundle, verification still on. Any other error is re-raised.
 @lru_cache(maxsize=1)
-def _fallback_ssl_context():
+def _fallback_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=CACERT_PATH)
 
 
-def _is_os_trust_store_gap(exc):
-
+def _is_os_trust_store_gap(exc: BaseException) -> bool:
     return isinstance(exc.__cause__, ssl.SSLCertVerificationError)
+
+
+def _log_fallback() -> None:
+    log.debug(
+        "OS trust store missing a root CA; retrying with the vendored CA bundle",
+        exc_info=True,
+    )
 
 
 def get_with_cert_fallback(url, **kwargs):
     try:
         return request.get(url, **kwargs)
-    except HTTPException as e:
-        if not _is_os_trust_store_gap(e):
+    except HTTPException as exc:
+        if not _is_os_trust_store_gap(exc):
             raise
-        log.debug(
-            "OS trust store missing a root CA; retrying with the vendored CA bundle",
-            exc_info=True,
-        )
+        _log_fallback()
         return request.get(url, ssl_context=_fallback_ssl_context(), **kwargs)
+
+
+def _enter_response(stack, method, url, headers, kwargs):
+    try:
+        opened = request.yield_response(method, url, headers=headers, **kwargs)
+        return stack.enter_context(opened)
+    except HTTPException as exc:
+        if not _is_os_trust_store_gap(exc):
+            raise
+        _log_fallback()
+        retry = request.yield_response(
+            method, url, headers=headers, ssl_context=_fallback_ssl_context(), **kwargs
+        )
+        return stack.enter_context(retry)
 
 
 @contextmanager
 def _yield_response_with_cert_fallback(method, url, headers=None, **kwargs):
     with ExitStack() as stack:
-        try:
-            response = stack.enter_context(
-                request.yield_response(method, url, headers=headers, **kwargs)
-            )
-        except HTTPException as e:
-            if not _is_os_trust_store_gap(e):
-                raise
-            log.debug(
-                "OS trust store missing a root CA; retrying with the vendored CA bundle",
-                exc_info=True,
-            )
-            response = stack.enter_context(
-                request.yield_response(
-                    method,
-                    url,
-                    headers=headers,
-                    ssl_context=_fallback_ssl_context(),
-                    **kwargs,
-                )
-            )
-        yield response
+        yield _enter_response(stack, method, url, headers, kwargs)
 
 
-def _redirect_target(url, response, label, sha256_checked):
+# Only a 200 or 206 that is not a web page or XML is accepted; a redirect
+# must be HTTPS unless the caller verifies a SHA-256 pin (#384, #385, #386).
+def _redirect_target(url: str, response, label: str, sha256_checked: bool) -> str:
     location = response.getheader("Location")
     if not location:
         raise ValueError("Redirect without Location header.")
@@ -122,6 +129,16 @@ def _redirect_target(url, response, label, sha256_checked):
     if sha256_checked or urllib.parse.urlparse(target).scheme == "https":
         return target
     raise RuntimeError(f"Redirect while downloading {label} is not HTTPS")
+
+
+def _require_downloadable(response, label: str) -> None:
+    if response.status not in (200, 206):
+        raise RuntimeError(f"Download failed for {label} (status {response.status})")
+    content_type = response.getheader("Content-Type", "").lower()
+    if "text/html" in content_type or "xml" in content_type:
+        raise RuntimeError(
+            f"Wrong content-type while downloading {label}: {content_type}"
+        )
 
 
 @contextmanager
@@ -139,29 +156,19 @@ def follow_redirects(url, label, headers=None, *, sha256_checked=False):
             if response.status in REDIRECT_STATUSES:
                 url = _redirect_target(url, response, label, sha256_checked)
                 continue
-
-            if response.status not in (200, 206):
-                raise RuntimeError(
-                    f"Download failed for {label} (status {response.status})"
-                )
-
-            content_type = response.getheader("Content-Type", "").lower()
-            if "text/html" in content_type or "xml" in content_type:
-                raise RuntimeError(
-                    f"Wrong content-type while downloading {label}: {content_type}"
-                )
-
+            _require_downloadable(response, label)
             yield response
             return
-
     raise RuntimeError(f"Too many redirects while downloading {label}")
 
 
+# An interrupted download resumes from the partial file when the server
+# answers 206 at the requested offset; a 200 overwrites it.
 def resumable_partial_size(target_file, expected_size):
     """Bytes of `target_file` already on disk that a Range request can resume from.
 
     Returns 0 (start fresh) when nothing exists yet, or when a known
-    `expected_size` shows the leftover is stale/complete already.
+    `expected_size` shows the leftover is stale or already complete.
     """
     if not os.path.exists(target_file):
         return 0
@@ -171,40 +178,87 @@ def resumable_partial_size(target_file, expected_size):
     return existing_size
 
 
-def stream_to_file(
-    response, target_file, total_size, progress_callback, hasher=None, resume_offset=0
-):
-    """Streams `response` into `target_file`, resuming a prior partial download.
+def _require_resume_offset(response, resume_offset: int) -> None:
+    match = _CONTENT_RANGE.fullmatch(response.getheader("Content-Range", "") or "")
+    if match is None:
+        raise RuntimeError("Resumed download has no usable Content-Range header")
+    if int(match.group(1)) != resume_offset:
+        raise RuntimeError(
+            f"Server resumed at byte {match.group(1)}, expected {resume_offset}"
+        )
 
-    A resume is only honored when the server actually answered with 206 —
-    a 200 despite a Range request means it sent the full body from byte 0,
-    so any partial bytes already on disk are discarded and hashed anew.
+
+def _hash_file(path, hasher) -> None:
+    with open(path, "rb") as existing:
+        for chunk in iter(partial(existing.read, DOWNLOAD_CHUNK_SIZE), b""):
+            hasher.update(chunk)
+
+
+def _copy_body(
+    response, out, start, total_size, progress_callback, hasher, max_bytes
+) -> bool:
+    """Write the body to `out`. Returns True, stopping early, when it passes `max_bytes`."""
+    downloaded = start
+    for chunk in iter(partial(response.read, DOWNLOAD_CHUNK_SIZE), b""):
+        downloaded += len(chunk)
+        if max_bytes is not None and downloaded > max_bytes:
+            return True
+        out.write(chunk)
+        if hasher is not None:
+            hasher.update(chunk)
+        if total_size > 0:
+            progress_callback(math.floor((downloaded / total_size) * 100))
+    return False
+
+
+def stream_to_file(
+    response,
+    target_file,
+    total_size,
+    progress_callback,
+    hasher=None,
+    resume_offset=0,
+    *,
+    max_bytes=None,
+):
+    """Stream `response` into `target_file`, resuming a prior partial download.
+
+    A resume is honored only when the server answers 206 starting at
+    `resume_offset`; any other 206 raises RuntimeError and leaves the file as it
+    was. A 200 despite a Range request carries the whole body, so the partial
+    bytes are discarded. `max_bytes` caps the file size, resumed bytes included:
+    a larger body deletes the file and raises RuntimeError.
     """
     is_resuming = resume_offset > 0 and response.status == 206
-    downloaded_til_now = resume_offset if is_resuming else 0
-    if is_resuming and hasher is not None:
-        with open(target_file, "rb") as existing:
-            for chunk in iter(partial(existing.read, DOWNLOAD_CHUNK_SIZE), b""):
-                hasher.update(chunk)
-    with open(target_file, "ab" if is_resuming else "wb") as file_buffer:
-        for chunk in iter(partial(response.read, DOWNLOAD_CHUNK_SIZE), b""):
-            file_buffer.write(chunk)
-            if hasher is not None:
-                hasher.update(chunk)
-            downloaded_til_now += len(chunk)
-            if total_size > 0:
-                progress_callback(math.floor((downloaded_til_now / total_size) * 100))
+    if is_resuming:
+        _require_resume_offset(response, resume_offset)
+        if hasher is not None:
+            _hash_file(target_file, hasher)
+    with open(target_file, "ab" if is_resuming else "wb") as out:
+        exceeded = _copy_body(
+            response,
+            out,
+            resume_offset if is_resuming else 0,
+            total_size,
+            progress_callback,
+            hasher,
+            max_bytes,
+        )
+    if exceeded:
+        Path(target_file).unlink(missing_ok=True)
+        raise RuntimeError(f"Download is larger than the {max_bytes}-byte limit")
 
 
 class VoiceInstallError(Exception):
     """Raised by a downloader's `_install` hook to signal a failed install."""
 
 
+# After a good install `.downloads/<key>` goes and a restart is offered;
+# after a failure the files stay so the next attempt can resume.
 class BaseVoiceDownloader:
     def __init__(self, voice, success_callback):
         self.voice = voice
         self.success_callback = success_callback
-        # Stable across instances, so resumable_partial_size can find a prior attempt's file here.
         self.download_dir = os.path.join(DENGJEN_VOICES_DIR, ".downloads", voice.key)
         os.makedirs(self.download_dir, exist_ok=True)
         self.progress_dialog = None
@@ -216,9 +270,7 @@ class BaseVoiceDownloader:
         )
 
     def _report_progress(self, percent, message):
-        # download_work runs on a worker thread (see download() below);
-        # wx.ProgressDialog.Update() is not thread-safe, so every call must
-        # be marshalled onto the GUI thread via wx.CallAfter.
+        # wx.ProgressDialog.Update() is not thread-safe and the download runs on a worker thread.
         wx.CallAfter(self.progress_dialog.Update, percent, message)
 
     def download(self):
@@ -233,9 +285,7 @@ class BaseVoiceDownloader:
         )
 
     def done_callback(self, result):
-        # Runs on the worker thread (add_done_callback fires on whichever
-        # thread completes it). _install runs here, not after the
-        # wx.CallAfter below, so disk I/O doesn't block the wx event loop.
+        # Runs on the worker thread so the install's disk I/O does not block the wx event loop.
         has_error = isinstance(result, Exception)
         install_error = None
         if not has_error:
@@ -243,41 +293,40 @@ class BaseVoiceDownloader:
             try:
                 self._install(result)
             except Exception as exc:
-                # A subclass's _install can raise more than VoiceInstallError
-                # (e.g. an unwrapped OSError); catching only that type let it
-                # escape this worker-thread callback, leaving the dialog open.
                 has_error = True
                 install_error = exc
-
         wx.CallAfter(self._on_download_complete, has_error, install_error, result)
 
     def _on_download_complete(self, has_error, install_error, result):
         self.progress_dialog.Hide()
         self.progress_dialog.Destroy()
         del self.progress_dialog
-
-        if not has_error:
-            shutil.rmtree(self.download_dir, ignore_errors=True)
-            self.success_callback()
-            retval = gui.messageBox(
-                self._success_message(),
-                _("Voice downloaded"),
-                wx.YES_NO | wx.ICON_WARNING,
-                parent=gui.mainFrame,
-            )
-            if retval == wx.YES:
-                # Restarting immediately can race NVDA core's own foreground-
-                # window handoff check and get silently refused (#191).
-                wx.CallLater(200, core.restart)
+        if has_error:
+            self._report_failure(install_error if install_error is not None else result)
         else:
-            gui.messageBox(
-                self._failure_message(),
-                _("Download failed"),
-                style=wx.ICON_ERROR,
-                parent=gui.mainFrame,
-            )
-            error = install_error if install_error is not None else result
-            log.error(f"Failed to download voice.\nException: {error}", exc_info=error)
+            self._report_success()
+
+    def _report_success(self):
+        shutil.rmtree(self.download_dir, ignore_errors=True)
+        self.success_callback()
+        retval = gui.messageBox(
+            self._success_message(),
+            _("Voice downloaded"),
+            wx.YES_NO | wx.ICON_WARNING,
+            parent=gui.mainFrame,
+        )
+        if retval == wx.YES:
+            # An immediate restart can lose NVDA core's foreground-window handoff check (#191).
+            wx.CallLater(200, core.restart)
+
+    def _report_failure(self, error):
+        gui.messageBox(
+            self._failure_message(),
+            _("Download failed"),
+            style=wx.ICON_ERROR,
+            parent=gui.mainFrame,
+        )
+        log.error(f"Failed to download voice.\nException: {error}", exc_info=error)
 
     @staticmethod
     def _done_callback_wrapper(done_callback, future):
@@ -285,8 +334,8 @@ class BaseVoiceDownloader:
             return
         try:
             result = future.result()
-        except Exception as e:
-            done_callback(e)
+        except Exception as exc:
+            done_callback(exc)
         else:
             done_callback(result)
 

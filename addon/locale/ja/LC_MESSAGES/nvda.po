@@ -263,6 +263,14 @@ msgstr ""
 "この音声を削除してもよろしいですか？\n"
 "音声: {name}"
 
+#: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager_local_install.py
+msgid "Replace voice?"
+msgstr ""
+
+#: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager_local_install.py
+msgid "Voice {voice} is already installed. Replace it?"
+msgstr ""
+
 #: addon\globalPlugins\dengjen_tts_global_plugin\voice_manager.py:226
 msgid "Remove voice?"
 msgstr "音声を削除しますか？"

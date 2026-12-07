@@ -44,6 +44,9 @@ voice_download = load_module_from_path(
 # and cached the real submodule under this dotted name; loading a second,
 # differently-named copy here would make it unreachable via monkeypatch.
 download_infra = sys.modules["dengjen_tts_global_plugin.download_infra"]
+archive_install = sys.modules["dengjen_tts_global_plugin.archive_install"]
+catalog = sys.modules["dengjen_tts_global_plugin.catalog"]
+downloaders = sys.modules["dengjen_tts_global_plugin.downloaders"]
 
 PiperVoice = voice_download.PiperVoice
 PiperVoiceFile = voice_download.PiperVoiceFile
@@ -275,7 +278,7 @@ class TestVoiceInfoRegex:
         ],
     )
     def test_parses_canonical_voice_name(self, stem, language, name, quality):
-        m = voice_download.VOICE_INFO_REGEX.match(stem)
+        m = archive_install.VOICE_INFO_REGEX.match(stem)
         assert m is not None, f"Failed to parse {stem!r}"
         info = m.groupdict()
         assert info["language"] == language
@@ -292,13 +295,13 @@ class TestVoiceInfoRegex:
         ],
     )
     def test_parses_names_with_digits_and_rt_suffix(self, stem, name):
-        m = voice_download.VOICE_INFO_REGEX.match(stem)
+        m = archive_install.VOICE_INFO_REGEX.match(stem)
         assert m is not None, f"Failed to parse {stem!r}"
         assert m.groupdict()["name"] == name
 
     @pytest.mark.parametrize("quality", ["high", "medium", "low", "x-low", "x_low"])
     def test_parses_every_supported_quality_tier(self, quality):
-        m = voice_download.VOICE_INFO_REGEX.match(f"en_US-amy-{quality}")
+        m = archive_install.VOICE_INFO_REGEX.match(f"en_US-amy-{quality}")
         assert m is not None
         assert m.groupdict()["quality"] == quality
 
@@ -314,7 +317,7 @@ class TestVoiceKeyDerivation:
         ],
     )
     def test_from_filename_normalizes_matching_stems(self, stem, expected):
-        assert voice_download._voice_key_from_filename(stem) == expected
+        assert archive_install._voice_key_from_filename(stem) == expected
 
     @pytest.mark.parametrize(
         "stem",
@@ -326,7 +329,7 @@ class TestVoiceKeyDerivation:
         ],
     )
     def test_from_filename_returns_none_when_it_does_not_match(self, stem):
-        assert voice_download._voice_key_from_filename(stem) is None
+        assert archive_install._voice_key_from_filename(stem) is None
 
     @pytest.mark.parametrize(
         "config,expected",
@@ -350,7 +353,7 @@ class TestVoiceKeyDerivation:
         ],
     )
     def test_from_config_derives_key_from_required_fields(self, config, expected):
-        assert voice_download._voice_key_from_config(config) == expected
+        assert archive_install._voice_key_from_config(config) == expected
 
     @pytest.mark.parametrize(
         "config",
@@ -365,7 +368,7 @@ class TestVoiceKeyDerivation:
     )
     def test_from_config_raises_when_a_required_field_is_missing(self, config):
         with pytest.raises(ValueError, match="missing required fields"):
-            voice_download._voice_key_from_config(config)
+            archive_install._voice_key_from_config(config)
 
 
 def _make_tar(tmp_path, name, members):
@@ -405,15 +408,31 @@ class TestInstallVoiceFromTarArchive:
             tmp_path,
             "en_US-lessac-medium.tar.gz",
             {
-                "std/en_US-lessac-medium.onnx": b"a",
-                "rt/en_US-lessac+RT-medium.onnx": b"b",
-                "std/en_US-lessac-medium.onnx.json": b"{}",
+                "en_US-lessac-medium.onnx": b"a",
+                "en_US-lessac+RT-medium.onnx": b"b",
+                "en_US-lessac-medium.onnx.json": b"{}",
             },
         )
         voice_key = voice_download.install_voice_from_tar_archive(
             str(tar_path), str(tmp_path / "voices")
         )
         assert voice_key == "en_US-lessac-medium"
+
+    def test_rejects_model_files_below_the_archive_root(self, tmp_path):
+        tar_path = _make_tar(
+            tmp_path,
+            "en_US-lessac-medium.tar.gz",
+            {
+                "std/en_US-lessac-medium.onnx": b"a",
+                "en_US-lessac-medium.onnx.json": b"{}",
+            },
+        )
+        voices_dir = tmp_path / "voices"
+        with pytest.raises(ValueError, match="archive root"):
+            voice_download.install_voice_from_tar_archive(
+                str(tar_path), str(voices_dir)
+            )
+        assert not voices_dir.exists()
 
     def test_falls_back_to_config_derived_key_when_filename_does_not_match(
         self, tmp_path
@@ -518,7 +537,7 @@ class TestInstallMeloTTSArchive:
 
     def test_rejects_a_member_that_escapes_the_voice_folder(self, tmp_path):
         tar_path = _melotts_tar(tmp_path, extra={"../evil.txt": b"x"})
-        with pytest.raises(tarfile.FilterError):
+        with pytest.raises(ValueError, match="Unsafe archive member name"):
             voice_download.install_voice_from_tar_archive(
                 str(tar_path), str(tmp_path / "voices")
             )
@@ -657,7 +676,7 @@ class TestSelectNotInstalledVoices:
         def _set(keys):
             fake_voices = [type("V", (), {"key": k})() for k in keys]
             monkeypatch.setattr(
-                voice_download.DengjenTextToSpeechSystem,
+                catalog.DengjenTextToSpeechSystem,
                 "load_piper_voices_from_nvda_config_dir",
                 classmethod(lambda cls, backend: fake_voices),
             )
@@ -670,19 +689,19 @@ class TestSelectNotInstalledVoices:
     def test_excludes_voice_when_both_variants_are_installed(self, installed):
         installed(["en_US-lessac-medium", "en_US-lessac+RT-medium"])
         voices = {"en_US-lessac-medium": self._voice_dict(has_rt_variant=True)}
-        assert voice_download._select_not_installed_voices(voices) == []
+        assert catalog._select_not_installed_voices(voices) == []
 
     def test_excludes_standard_only_voice_with_no_rt_variant(self, installed):
         installed(["en_US-lessac-medium"])
         voices = {"en_US-lessac-medium": self._voice_dict(has_rt_variant=False)}
-        assert voice_download._select_not_installed_voices(voices) == []
+        assert catalog._select_not_installed_voices(voices) == []
 
     def test_includes_standard_installed_voice_that_still_has_an_rt_variant_to_offer(
         self, installed
     ):
         installed(["en_US-lessac-medium"])
         voices = {"en_US-lessac-medium": self._voice_dict(has_rt_variant=True)}
-        result = voice_download._select_not_installed_voices(voices)
+        result = catalog._select_not_installed_voices(voices)
         assert len(result) == 1
         assert result[0]["standard_variant_installed"] is True
         assert result[0]["fast_variant_installed"] is False
@@ -690,7 +709,7 @@ class TestSelectNotInstalledVoices:
     def test_includes_voice_with_neither_variant_installed(self, installed):
         installed([])
         voices = {"en_US-lessac-medium": self._voice_dict(has_rt_variant=False)}
-        result = voice_download._select_not_installed_voices(voices)
+        result = catalog._select_not_installed_voices(voices)
         assert len(result) == 1
 
     def test_calls_the_real_backend_threaded_call_without_raising(
@@ -699,7 +718,7 @@ class TestSelectNotInstalledVoices:
 
         monkeypatch.setattr(tts_system, "DENGJEN_VOICES_DIR", str(tmp_path / "voices"))
         voices = {"en_US-lessac-medium": self._voice_dict(has_rt_variant=False)}
-        result = voice_download._select_not_installed_voices(voices)
+        result = catalog._select_not_installed_voices(voices)
         assert len(result) == 1
         assert result[0]["standard_variant_installed"] is False
         assert result[0]["fast_variant_installed"] is False
@@ -709,25 +728,25 @@ class TestVoicesCache:
     @pytest.fixture
     def cache_path(self, tmp_path, monkeypatch):
         path = tmp_path / "piper-voices.json"
-        monkeypatch.setattr(voice_download, "PIPER_VOICES_JSON_LOCAL_CACHE", str(path))
+        monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(path))
         return path
 
     @pytest.fixture
     def bundled_path(self, tmp_path, monkeypatch):
         path = tmp_path / "bundled-piper-voices.json"
-        monkeypatch.setattr(voice_download, "BUNDLED_PIPER_VOICES_JSON", str(path))
+        monkeypatch.setattr(catalog, "BUNDLED_PIPER_VOICES_JSON", str(path))
         return path
 
     def test_cache_file_name_embeds_the_pinned_catalog_revision(self):
         name = os.path.basename(voice_download.PIPER_VOICES_JSON_LOCAL_CACHE)
-        assert voice_download.PIPER_VOICES_REVISION[:12] in name
+        assert catalog.PIPER_VOICES_REVISION[:12] in name
 
     def test_cache_file_name_embeds_the_pinned_rt_revision(self):
         name = os.path.basename(voice_download.PIPER_VOICES_JSON_LOCAL_CACHE)
-        assert voice_download.PIPER_RT_REVISION[:12] in name
+        assert catalog.PIPER_RT_REVISION[:12] in name
 
     def test_get_voices_from_cache_returns_none_when_file_is_missing(self, cache_path):
-        assert voice_download._get_voices_from_cache() is None
+        assert catalog._read_catalog_file() is None
 
     def test_get_voices_from_cache_returns_none_on_malformed_entries(
         self, cache_path, monkeypatch
@@ -742,11 +761,11 @@ class TestVoicesCache:
             encoding="utf-8",
         )
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
-        assert voice_download._get_voices_from_cache() is None
+        assert catalog._read_catalog_file() is None
 
     def test_get_local_catalog_prefers_the_user_cache_and_never_goes_online(
         self, cache_path, bundled_path, monkeypatch
@@ -756,7 +775,7 @@ class TestVoicesCache:
         fake_request = _FakeMureq()
         monkeypatch.setattr(download_infra, "request", fake_request)
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
@@ -768,7 +787,7 @@ class TestVoicesCache:
     ):
         bundled_path.write_text(json.dumps({}), encoding="utf-8")
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
@@ -786,7 +805,7 @@ class TestVoicesCache:
         fake_request = _FakeMureq()
         monkeypatch.setattr(download_infra, "request", fake_request)
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
@@ -824,7 +843,7 @@ class TestVoicesCache:
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
@@ -849,7 +868,7 @@ class TestVoicesCache:
 
     def _no_installed_voices(self, monkeypatch):
         monkeypatch.setattr(
-            voice_download.DengjenTextToSpeechSystem,
+            catalog.DengjenTextToSpeechSystem,
             "load_piper_voices_from_nvda_config_dir",
             classmethod(lambda cls, backend: []),
         )
@@ -1007,7 +1026,10 @@ class TestPiperVoiceDownloaderFileTransfer:
             stream_responses=[
                 _FakeResponse(
                     status=206,
-                    headers={"Content-Type": "application/octet-stream"},
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Range": "bytes 9-16/17",
+                    },
                     body=rest,
                 ),
             ]
@@ -1089,7 +1111,7 @@ class TestBaseVoiceDownloaderDownloadDir:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         voice = _piper_voice(key="en_US-lessac-medium")
 
@@ -1103,7 +1125,7 @@ class TestBaseVoiceDownloaderDownloadDir:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         voice = _piper_voice(key="en_US-lessac-medium")
         downloader = PiperVoiceDownloader(voice, success_callback=MagicMock())
@@ -1137,7 +1159,7 @@ class TestPiperVoiceDownloaderDoneCallback:
 
     def test_success_copies_files_and_offers_a_restart(self, tmp_path, monkeypatch):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra.wx, "YES", "YES")
         monkeypatch.setattr(
@@ -1165,7 +1187,7 @@ class TestPiperVoiceDownloaderDoneCallback:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1187,7 +1209,7 @@ class TestPiperVoiceDownloaderDoneCallback:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra.gui, "messageBox", MagicMock())
 
@@ -1223,10 +1245,10 @@ class TestPiperVoiceDownloaderDoneCallback:
 
     def test_copy_failure_reports_failure_without_crashing(self, tmp_path, monkeypatch):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(
-            voice_download.shutil, "copy", MagicMock(side_effect=OSError("disk full"))
+            downloaders.shutil, "copy", MagicMock(side_effect=OSError("disk full"))
         )
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1245,7 +1267,7 @@ class TestPiperVoiceDownloaderDoneCallback:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1264,10 +1286,10 @@ class TestPiperVoiceDownloaderDoneCallback:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(
-            voice_download.Path, "mkdir", MagicMock(side_effect=OSError("disk full"))
+            downloaders.Path, "mkdir", MagicMock(side_effect=OSError("disk full"))
         )
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1286,8 +1308,8 @@ class TestPiperVoiceDownloaderDoneCallback:
 
 
 def _pin(monkeypatch, name, body):
-    pin = voice_download.RTArchivePin(len(body), hashlib.sha256(body).hexdigest())
-    monkeypatch.setitem(voice_download.RT_ARCHIVE_PINS, name, pin)
+    pin = downloaders.RTArchivePin(len(body), hashlib.sha256(body).hexdigest())
+    monkeypatch.setitem(downloaders.RT_ARCHIVE_PINS, name, pin)
     return pin
 
 
@@ -1302,7 +1324,7 @@ def _download_archive(download_dir, progress_callback=None):
 
 class TestRTSourcesArePinned:
     def test_catalogue_and_archives_come_from_the_pinned_revision(self):
-        revision = voice_download.PIPER_RT_REVISION
+        revision = catalog.PIPER_RT_REVISION
 
         assert f"/raw/{revision}/" in voice_download.DEFAULT_RT_LIST_URL
         assert voice_download.DEFAULT_RT_DOWNLOAD_PREFIX.endswith(
@@ -1310,8 +1332,8 @@ class TestRTSourcesArePinned:
         )
 
     def test_every_pin_has_a_size_and_a_sha256(self):
-        assert voice_download.RT_ARCHIVE_PINS
-        for name, pin in voice_download.RT_ARCHIVE_PINS.items():
+        assert downloaders.RT_ARCHIVE_PINS
+        for name, pin in downloaders.RT_ARCHIVE_PINS.items():
             assert name.endswith(".tar.gz")
             assert pin.size > 0
             assert re.fullmatch("[0-9a-f]{64}", pin.sha256)
@@ -1385,7 +1407,13 @@ class TestPiperRTVoiceDownloader:
     ):
         (tmp_path / "voice.tar.gz").write_bytes(b"tampered")
         fake_request = _FakeMureq(
-            stream_responses=[_FakeResponse(status=206, body=b"bytes")]
+            stream_responses=[
+                _FakeResponse(
+                    status=206,
+                    headers={"Content-Range": "bytes 8-12/13"},
+                    body=b"bytes",
+                )
+            ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
         _pin(monkeypatch, "voice.tar.gz", b"archive-bytes")
@@ -1434,7 +1462,7 @@ class TestPiperRTVoiceDownloader:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra.wx, "YES", "YES")
         monkeypatch.setattr(
@@ -1473,7 +1501,7 @@ class TestPiperRTVoiceDownloader:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1496,7 +1524,7 @@ class TestPiperRTVoiceDownloader:
         self, tmp_path, monkeypatch
     ):
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1561,7 +1589,7 @@ class TestDownloadWiresProgressDialogToInstall:
     ):
         dialog_cls, __ = progress_dialog
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         body = b"model-bytes"
         file = PiperVoiceFile(
@@ -1597,7 +1625,7 @@ class TestDownloadWiresProgressDialogToInstall:
     ):
         dialog_cls, __ = progress_dialog
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         tar_path = _make_tar(
             tmp_path,
@@ -1637,7 +1665,7 @@ class TestDownloadWiresProgressDialogToInstall:
     ):
 
         voices_dir = tmp_path / "voices"
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(voices_dir))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(voices_dir))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(voices_dir))
         messagebox_mock = MagicMock()
         monkeypatch.setattr(download_infra.gui, "messageBox", messagebox_mock)
@@ -1666,7 +1694,7 @@ class TestDownloadWiresProgressDialogToInstall:
 
 class TestVoiceJsonSidecarWrittenOnInstall:
     def test_install_writes_voice_json_sidecar(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(voice_download, "DENGJEN_VOICES_DIR", str(tmp_path))
+        monkeypatch.setattr(downloaders, "DENGJEN_VOICES_DIR", str(tmp_path))
         monkeypatch.setattr(download_infra, "DENGJEN_VOICES_DIR", str(tmp_path))
         language = PiperVoiceLanguage(
             code="en_US",
@@ -1759,22 +1787,31 @@ class TestMeloTTSInstallSafety:
         second = _melotts_tar(tmp_path / "two")
         voices_dir = tmp_path / "voices"
         key = voice_download.install_voice_from_tar_archive(str(first), str(voices_dir))
-        voice_download.install_voice_from_tar_archive(str(second), str(voices_dir))
+        voice_download.install_voice_from_tar_archive(
+            str(second), str(voices_dir), confirm_replace=lambda _key: True
+        )
         assert not (voices_dir / key / "stale.txt").exists()
         assert (voices_dir / key / "model.onnx").exists()
         assert [p.name for p in voices_dir.iterdir()] == [key]
 
     def test_failed_reinstall_keeps_the_existing_voice_and_leaves_no_debris(
-        self, tmp_path
+        self, tmp_path, monkeypatch
     ):
         (tmp_path / "one").mkdir()
         (tmp_path / "two").mkdir()
         first = _melotts_tar(tmp_path / "one")
-        broken = _melotts_tar(tmp_path / "two", extra={"../evil.txt": b"x"})
+        second = _melotts_tar(tmp_path / "two")
         voices_dir = tmp_path / "voices"
         key = voice_download.install_voice_from_tar_archive(str(first), str(voices_dir))
-        with pytest.raises(tarfile.FilterError):
-            voice_download.install_voice_from_tar_archive(str(broken), str(voices_dir))
+        monkeypatch.setattr(
+            archive_install.voice_metadata,
+            "write",
+            MagicMock(side_effect=OSError("disk full")),
+        )
+        with pytest.raises(OSError, match="disk full"):
+            voice_download.install_voice_from_tar_archive(
+                str(second), str(voices_dir), confirm_replace=lambda _key: True
+            )
         assert (voices_dir / key / "model.onnx").read_bytes() == b"model-bytes"
         assert [p.name for p in voices_dir.iterdir()] == [key]
 
@@ -1812,7 +1849,7 @@ class TestHostingOverrides:
         hosting_overrides["piper_list_url"] = "https://mirror.example/piper.json"
         hosting_overrides["rt_list_url"] = "https://mirror.example/rt.json"
         monkeypatch.setattr(
-            voice_download,
+            catalog,
             "PIPER_VOICES_JSON_LOCAL_CACHE",
             str(tmp_path / "piper-voices.json"),
         )
@@ -1824,7 +1861,7 @@ class TestHostingOverrides:
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
 
-        voice_download._refresh_voices_cache()
+        catalog._refresh_voices_cache()
 
         assert fake_request.get_urls == [
             "https://mirror.example/piper.json",

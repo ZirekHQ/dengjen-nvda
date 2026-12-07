@@ -1,9 +1,12 @@
-"""Pinned revision and SHA-256 of every Kokoro file the add-on downloads.
+"""Pinned revision, SHA-256 and size of every Kokoro file the add-on downloads.
 
 To re-pin, set KOKORO_REVISION to a commit of
 https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX and take each digest
-from `lfs.oid` in /api/models/onnx-community/Kokoro-82M-v1.0-ONNX/tree/<commit>?recursive=true.
-tokenizer.json is not an LFS file: download it at that commit and run sha256sum.
+from `lfs.oid` and each size from `lfs.size` in
+/api/models/onnx-community/Kokoro-82M-v1.0-ONNX/tree/<commit>?recursive=true.
+tokenizer.json is not an LFS file: download it at that commit, run sha256sum and
+take its size. All voice files share _VOICE_EMBEDDING_SIZE: check each listed
+voice size against it.
 """
 
 KOKORO_REVISION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231"
@@ -65,4 +68,12 @@ KOKORO_SHA256 = {
     "voices/zm_yunxi.bin": "7243892fb4e560d47014090ddf010f8b8b790f3c6b029ff82b2ac06aa4e27c8b",
     "voices/zm_yunxia.bin": "6b2b8fc15b3df19a368daebe5c581c7fabf433ee5b8a17ffd6b3d723cff8936d",
     "voices/zm_yunyang.bin": "261e2c89470534dbbcb8fd98b8fdc495ec94063d9bb6c8277f7be43cccba3f42",
+}
+
+# 510 tokens x 256 dims x 4 bytes.
+_VOICE_EMBEDDING_SIZE = 510 * 256 * 4
+
+KOKORO_SIZE = dict.fromkeys(KOKORO_SHA256, _VOICE_EMBEDDING_SIZE) | {
+    "onnx/model.onnx": 325_532_232,
+    "tokenizer.json": 3497,
 }

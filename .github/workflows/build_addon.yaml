@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/dengjen-kokoro
-          key: kokoro-voice-${{ hashFiles('addon/globalPlugins/dengjen_tts_global_plugin/kokoro_download.py', 'addon/globalPlugins/dengjen_tts_global_plugin/voice_manager.py') }}
+          key: kokoro-voice-${{ hashFiles('addon/globalPlugins/dengjen_tts_global_plugin/kokoro_*.py', 'addon/globalPlugins/dengjen_tts_global_plugin/voice_manager_kokoro_panel.py') }}
 
       - run: nvda-testkit doctor
       - run: pytest tests_e2e/ -v

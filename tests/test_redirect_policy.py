@@ -151,8 +151,9 @@ class TestFastVariantArchive:
     def test_a_voice_archive_rejects_a_redirect_to_http(
         self, serve, tmp_path, monkeypatch, partial
     ):
-        pin = voice_download.RTArchivePin(len(BODY), BODY_SHA256)
-        monkeypatch.setitem(voice_download.RT_ARCHIVE_PINS, "voice.tar.gz", pin)
+        downloaders = sys.modules["dengjen_tts_global_plugin.downloaders"]
+        pin = downloaders.RTArchivePin(len(BODY), BODY_SHA256)
+        monkeypatch.setitem(downloaders.RT_ARCHIVE_PINS, "voice.tar.gz", pin)
         (tmp_path / "voice.tar.gz").write_bytes(partial)
         serve(_redirect(HTTP_URL), _ok())
 

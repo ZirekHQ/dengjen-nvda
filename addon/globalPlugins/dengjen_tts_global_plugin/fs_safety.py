@@ -1,0 +1,97 @@
+"""Path containment and staged installs under the voices folder."""
+
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+
+def is_relative_inside(path_text):
+    posix, windows = PurePosixPath(path_text), PureWindowsPath(path_text)
+    return not (
+        posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or ".." in posix.parts
+        or ".." in windows.parts
+    )
+
+
+def require_contained_path(path_text):
+    if not path_text or not is_relative_inside(path_text):
+        raise ValueError(f"Path escapes its folder: {path_text!r}")
+
+
+def require_voice_key(key):
+    is_single_component = (
+        PurePosixPath(key).name == key and PureWindowsPath(key).name == key
+    )
+    if not (key and is_single_component and is_relative_inside(key)):
+        raise ValueError(f"Voice key resolves outside the voices directory: {key!r}")
+
+
+_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"COM{n}" for n in range(1, 10)}
+    | {f"LPT{n}" for n in range(1, 10)}
+)
+
+
+def _is_unsafe_component(part):
+    stem = part.split(".")[0].rstrip(" ").upper()
+    return (
+        stem in _RESERVED_STEMS
+        or ":" in part
+        or part.endswith((".", " "))
+        or any(ord(ch) < 32 for ch in part)
+    )
+
+
+def require_safe_member_name(name):
+    """Reject archive member names that Windows treats as devices, streams or other files."""
+    parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
+    if any(_is_unsafe_component(part) for part in parts):
+        raise ValueError(f"Unsafe archive member name: {name!r}")
+
+
+@contextmanager
+def staging_dir(root):
+    """A scratch folder inside `root` that is always removed, so a failed install leaves nothing."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".staging_", dir=root))
+    try:
+        yield staging
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def merge_into(staging, target):
+    """Publish a finished staging folder atomically; files in `target` that the staging lacks stay."""
+    if target.exists():
+        shutil.copytree(
+            target, staging, dirs_exist_ok=True, copy_function=_copy_if_absent
+        )
+        swap_in(staging, target)
+    else:
+        staging.rename(target)
+
+
+def _copy_if_absent(src, dst):
+    if not Path(dst).exists():
+        shutil.copy2(src, dst)
+
+
+def swap_in(staging, target):
+    """Replace `target` with `staging`, restoring the old folder if the rename fails."""
+    backup = target.with_name(target.name + ".old")
+    shutil.rmtree(backup, ignore_errors=True)
+    if target.exists():
+        target.rename(backup)
+    try:
+        staging.rename(target)
+    except OSError:
+        if backup.exists():
+            backup.rename(target)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)

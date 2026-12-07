@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -290,7 +291,7 @@ class TestStagedInstall:
             return real_write_text(path, *args, **kwargs)
 
         targets = {
-            "copy": (kokoro_download.shutil, "copy", _disk_full),
+            "copy": (shutil, "copy", _disk_full),
             "metadata": (kokoro_download.voice_metadata, "write", _disk_full),
             "config": (Path, "write_text", write_text),
         }
