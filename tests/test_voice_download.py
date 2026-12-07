@@ -74,6 +74,9 @@ class _FakeResponse:
     def read(self, size=-1):
         return self._body.read(size)
 
+    def close(self):
+        pass
+
     def raise_for_status(self):
         if self.status >= 400:
             raise RuntimeError(f"status {self.status}")

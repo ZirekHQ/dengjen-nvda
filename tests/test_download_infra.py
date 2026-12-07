@@ -51,6 +51,9 @@ class _FakeResponse:
     def read(self, size=-1):
         return self._body.read(size)
 
+    def close(self):
+        pass
+
     def raise_for_status(self):
         if self.status >= 400:
             raise RuntimeError(f"status {self.status}")
@@ -263,6 +266,14 @@ class TestBoundedFetch:
             download_infra.fetch_bytes(url, max_bytes=3)
 
         assert error.value.status_code == 404
+
+    def test_closes_a_response_that_was_not_read_to_the_end(self, raw_server):
+        url = raw_server(_raw_response(b"abcdefgh", 8))
+
+        with download_infra._yield_response_with_cert_fallback("GET", url) as response:
+            pass
+
+        assert response.isclosed()
 
 
 class TestResumablePartialSize:

@@ -105,7 +105,10 @@ def _enter_response(stack, method, url, headers, kwargs):
 @contextmanager
 def _yield_response_with_cert_fallback(method, url, headers=None, **kwargs):
     with ExitStack() as stack:
-        yield _enter_response(stack, method, url, headers, kwargs)
+        response = _enter_response(stack, method, url, headers, kwargs)
+        # mureq closes only the connection; on `Connection: close` the response owns the socket.
+        stack.callback(response.close)
+        yield response
 
 
 def _read_bounded(response, max_bytes):
