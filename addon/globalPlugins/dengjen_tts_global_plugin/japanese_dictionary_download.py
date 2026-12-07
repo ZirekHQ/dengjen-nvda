@@ -45,7 +45,13 @@ def download_archive(target_path, progress_callback):
     url = hosting_url("japanese_dictionary_url", DEFAULT_DICTIONARY_URL)
     with follow_redirects(url, ARCHIVE_NAME, sha256_checked=True) as response:
         total_size = int(response.getheader("Content-Length", 0))
-        stream_to_file(response, target_path, total_size, progress_callback)
+        stream_to_file(
+            response,
+            target_path,
+            total_size,
+            progress_callback,
+            max_bytes=EXPECTED_SIZE,
+        )
     if total_size and Path(target_path).stat().st_size != total_size:
         Path(target_path).unlink(missing_ok=True)
         raise RuntimeError(f"Downloaded size for {ARCHIVE_NAME} does not match")
