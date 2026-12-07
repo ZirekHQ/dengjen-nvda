@@ -180,6 +180,8 @@ class TestCertVerificationFallback:
         download_infra._fallback_ssl_context.cache_clear()
         context = download_infra._fallback_ssl_context()
         assert isinstance(context, ssl.SSLContext)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
 
 
 class TestResumablePartialSize:

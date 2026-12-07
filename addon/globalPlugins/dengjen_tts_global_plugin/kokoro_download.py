@@ -12,6 +12,7 @@ crates/dengjen/models/kokoro/src/config.rs.
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 import addonHandler
 from logHandler import log
@@ -28,15 +29,14 @@ from .download_infra import (
     hosting_url,
     stream_to_file,
 )
-from .kokoro_install import VoiceContents, replace_voice
+from .kokoro_install import INSTALLED_MARKER_FILE, VoiceContents, replace_voice
 from .kokoro_pins import KOKORO_REVISION, KOKORO_SHA256, KOKORO_SIZE
 
 DEFAULT_KOKORO_DOWNLOAD_PREFIX = (
     "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX"
     f"/resolve/{KOKORO_REVISION}"
 )
-# Full precision: the quantized variants crash dengjen-tts-grpc.exe.
-KOKORO_MODEL_FILE = "onnx/model.onnx"
+KOKORO_FULL_PRECISION_MODEL_FILE = "onnx/model.onnx"
 KOKORO_LOCAL_MODEL_FILENAME = "model.onnx"
 KOKORO_VOCAB_FILE = "tokenizer.json"
 KOKORO_VOICE_KEY = "kokoro-multilingual"
@@ -51,9 +51,6 @@ _KOKORO_METADATA = voice_metadata.VoiceMetadata(
     ),
 )
 
-# First letter = language (a=American English, b=British English, e=Spanish,
-# f=French, h=Hindi, i=Italian, j=Japanese, p=Brazilian Portuguese, z=Mandarin);
-# second = f/m for gender.
 KOKORO_PRESET_NAMES = [
     "af_alloy",
     "af_aoede",
@@ -111,11 +108,16 @@ KOKORO_PRESET_NAMES = [
     "zm_yunyang",
 ]
 
-# (name inside the voice folder, path in the repository), in download order.
+
+class _VoiceFile(NamedTuple):
+    name_in_voice_folder: str
+    path_in_repository: str
+
+
 _VOICE_FILES = (
-    (KOKORO_LOCAL_MODEL_FILENAME, KOKORO_MODEL_FILE),
-    (KOKORO_VOCAB_FILE, KOKORO_VOCAB_FILE),
-    *((f"voices/{n}.bin", f"voices/{n}.bin") for n in KOKORO_PRESET_NAMES),
+    _VoiceFile(KOKORO_LOCAL_MODEL_FILENAME, KOKORO_FULL_PRECISION_MODEL_FILE),
+    _VoiceFile(KOKORO_VOCAB_FILE, KOKORO_VOCAB_FILE),
+    *(_VoiceFile(f"voices/{n}.bin", f"voices/{n}.bin") for n in KOKORO_PRESET_NAMES),
 )
 
 
@@ -227,7 +229,7 @@ class KokoroCatalog:
     model_type = "kokoro"
 
     def is_installed(self) -> bool:
-        return (_install_dir() / "config.json").exists()
+        return (_install_dir() / INSTALLED_MARKER_FILE).exists()
 
     def install(self, success_callback: Callable[[], None]) -> None:
         KokoroVoiceDownloader(success_callback).download()

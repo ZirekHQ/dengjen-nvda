@@ -52,6 +52,28 @@ class TestBuildKokoroConfig:
         assert "af_heart" in KOKORO_PRESET_NAMES
         assert "zm_yunyang" in KOKORO_PRESET_NAMES
 
+    def test_preset_names_start_with_language_then_gender(self):
+        language_by_letter = {
+            "a": "American English",
+            "b": "British English",
+            "e": "Spanish",
+            "f": "French",
+            "h": "Hindi",
+            "i": "Italian",
+            "j": "Japanese",
+            "p": "Brazilian Portuguese",
+            "z": "Mandarin",
+        }
+        prefixes = [name.split("_")[0] for name in KOKORO_PRESET_NAMES]
+
+        assert {language for language, _gender in prefixes} == set(language_by_letter)
+        assert {gender for _language, gender in prefixes} == {"f", "m"}
+
+    def test_downloads_the_full_precision_model(self):
+        assert kokoro_download.KOKORO_FULL_PRECISION_MODEL_FILE == "onnx/model.onnx", (
+            "quantized variants crash dengjen-tts-grpc.exe"
+        )
+
 
 def _serve(monkeypatch, body, content_length=None):
     """Answer every request with `body`; return the list of requested URLs."""

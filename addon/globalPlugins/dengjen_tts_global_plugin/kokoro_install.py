@@ -10,6 +10,7 @@ from pathlib import Path
 from dengjen_neural_voices.domain import voice_metadata
 from logHandler import log
 
+INSTALLED_MARKER_FILE = "config.json"
 _STAGING_PREFIX = ".kokoro-install-"
 _BACKUP_NAME = ".kokoro-previous"
 
@@ -60,10 +61,11 @@ def _stage(staged_dir: Path, contents: VoiceContents) -> None:
     for name in contents.file_names:
         shutil.copy(contents.sources[name], staged_dir / name)
     voice_metadata.write(staged_dir, contents.metadata)
-    # config.json goes last: its presence is what marks the voice installed.
-    (staged_dir / "config.json").write_text(
-        json.dumps(contents.config), encoding="utf-8"
-    )
+    _mark_installed(staged_dir, contents.config)
+
+
+def _mark_installed(voice_dir: Path, config: Mapping[str, object]) -> None:
+    (voice_dir / INSTALLED_MARKER_FILE).write_text(json.dumps(config), encoding="utf-8")
 
 
 def _swap_in(staged_dir: Path, install_dir: Path, backup_dir: Path) -> None:

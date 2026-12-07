@@ -37,11 +37,11 @@ THREAD_POOL_EXECUTOR = ThreadPoolExecutor()
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 REDIRECT_LIMIT = 5
 DOWNLOAD_CHUNK_SIZE = 4096
+FOREGROUND_HANDOFF_DELAY_MS = 200
 CACERT_PATH = os.path.join(helpers.LIB_DIRECTORY, "cacert.pem")
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-\d+/(?:\d+|\*)")
 
 
-# A mirror override is used only when it is an https URL with a host.
 def _is_https_url_with_host(url: str) -> bool:
     try:
         parsed = urllib.parse.urlsplit(url)
@@ -71,8 +71,6 @@ def hosting_url(setting, default):
     return normalize_hosting_url(DengjenConfig["hosting"].get(setting), default)
 
 
-# A certificate-verification failure is retried once with the vendored
-# CA bundle, verification still on. Any other error is re-raised.
 @lru_cache(maxsize=1)
 def _fallback_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=CACERT_PATH)
@@ -119,8 +117,6 @@ def _yield_response_with_cert_fallback(method, url, headers=None, **kwargs):
         yield _enter_response(stack, method, url, headers, kwargs)
 
 
-# Only a 200 or 206 that is not a web page or XML is accepted; a redirect
-# must be HTTPS unless the caller verifies a SHA-256 pin (#384, #385, #386).
 def _redirect_target(url: str, response, label: str, sha256_checked: bool) -> str:
     location = response.getheader("Location")
     if not location:
@@ -162,8 +158,6 @@ def follow_redirects(url, label, headers=None, *, sha256_checked=False):
     raise RuntimeError(f"Too many redirects while downloading {label}")
 
 
-# An interrupted download resumes from the partial file when the server
-# answers 206 at the requested offset; a 200 overwrites it.
 def resumable_partial_size(target_file, expected_size):
     """Bytes of `target_file` already on disk that a Range request can resume from.
 
@@ -253,8 +247,6 @@ class VoiceInstallError(Exception):
     """Raised by a downloader's `_install` hook to signal a failed install."""
 
 
-# After a good install `.downloads/<key>` goes and a restart is offered;
-# after a failure the files stay so the next attempt can resume.
 class BaseVoiceDownloader:
     def __init__(self, voice, success_callback):
         self.voice = voice
@@ -270,8 +262,8 @@ class BaseVoiceDownloader:
         )
 
     def _report_progress(self, percent, message):
-        # wx.ProgressDialog.Update() is not thread-safe and the download runs on a worker thread.
-        wx.CallAfter(self.progress_dialog.Update, percent, message)
+        thread_unsafe_update = self.progress_dialog.Update
+        wx.CallAfter(thread_unsafe_update, percent, message)
 
     def download(self):
         self.progress_dialog = wx.ProgressDialog(
@@ -285,17 +277,20 @@ class BaseVoiceDownloader:
         )
 
     def done_callback(self, result):
-        # Runs on the worker thread so the install's disk I/O does not block the wx event loop.
-        has_error = isinstance(result, Exception)
-        install_error = None
-        if not has_error:
-            self._report_progress(0, _("Installing voice"))
-            try:
-                self._install(result)
-            except Exception as exc:
-                has_error = True
-                install_error = exc
+        download_failed = isinstance(result, Exception)
+        install_error = (
+            None if download_failed else self._try_install_on_worker_thread(result)
+        )
+        has_error = download_failed or install_error is not None
         wx.CallAfter(self._on_download_complete, has_error, install_error, result)
+
+    def _try_install_on_worker_thread(self, result):
+        self._report_progress(0, _("Installing voice"))
+        try:
+            self._install(result)
+        except Exception as exc:
+            return exc
+        return None
 
     def _on_download_complete(self, has_error, install_error, result):
         self.progress_dialog.Hide()
@@ -307,7 +302,7 @@ class BaseVoiceDownloader:
             self._report_success()
 
     def _report_success(self):
-        shutil.rmtree(self.download_dir, ignore_errors=True)
+        self._discard_resumable_files()
         self.success_callback()
         retval = gui.messageBox(
             self._success_message(),
@@ -316,8 +311,10 @@ class BaseVoiceDownloader:
             parent=gui.mainFrame,
         )
         if retval == wx.YES:
-            # An immediate restart can lose NVDA core's foreground-window handoff check (#191).
-            wx.CallLater(200, core.restart)
+            wx.CallLater(FOREGROUND_HANDOFF_DELAY_MS, core.restart)
+
+    def _discard_resumable_files(self):
+        shutil.rmtree(self.download_dir, ignore_errors=True)
 
     def _report_failure(self, error):
         gui.messageBox(
