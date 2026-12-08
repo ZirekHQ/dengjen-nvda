@@ -512,12 +512,12 @@ class TestArchiveLimits:
         self, tmp_path, monkeypatch, limit, value
     ):
         monkeypatch.setattr(voice_download, limit, value)
+        tar_path = str(_melotts_tar(tmp_path))
         voices_dir = tmp_path / "voices"
+        target = str(voices_dir)
 
         with pytest.raises(archive_install.ArchiveLimitError, match="install limits"):
-            voice_download.install_voice_from_tar_archive(
-                str(_melotts_tar(tmp_path)), str(voices_dir)
-            )
+            voice_download.install_voice_from_tar_archive(tar_path, target)
 
         assert not voices_dir.exists()
 
@@ -532,12 +532,12 @@ class TestArchiveLimits:
 
     def test_metadata_over_the_limit_is_rejected(self, tmp_path, monkeypatch):
         monkeypatch.setattr(archive_install, "MAX_METADATA_BYTES", _MANIFEST_BYTES - 1)
+        tar_path = str(_melotts_tar(tmp_path))
         voices_dir = tmp_path / "voices"
+        target = str(voices_dir)
 
         with pytest.raises(archive_install.ArchiveLimitError, match="metadata"):
-            voice_download.install_voice_from_tar_archive(
-                str(_melotts_tar(tmp_path)), str(voices_dir)
-            )
+            voice_download.install_voice_from_tar_archive(tar_path, target)
 
         assert not voices_dir.exists()
 
