@@ -59,13 +59,14 @@ PiperRTVoiceDownloader = voice_download.PiperRTVoiceDownloader
 
 
 class _FakeResponse:
-    """Stands in for a mureq Response: status/headers/chunked-read/json."""
+    """Stands in for a mureq streaming response: status/headers/chunked-read."""
 
-    def __init__(self, status=200, headers=None, body=b"", json_data=None):
+    length = None
+
+    def __init__(self, status=200, headers=None, body=b""):
         self.status = status
         self._headers = headers or {}
         self._body = io.BytesIO(body)
-        self._json_data = json_data
 
     def getheader(self, name, default=None):
         return self._headers.get(name, default)
@@ -73,36 +74,29 @@ class _FakeResponse:
     def read(self, size=-1):
         return self._body.read(size)
 
-    def json(self):
-        return self._json_data
+    def close(self):
+        pass
 
     def raise_for_status(self):
         if self.status >= 400:
             raise RuntimeError(f"status {self.status}")
 
 
+def _json_response(payload):
+    return _FakeResponse(body=json.dumps(payload).encode())
+
+
 class _FakeMureq:
     """Stands in for the `mureq` module voice_download imports as `request`.
 
-    `get_responses` feeds sequential calls to `.get()`; `stream_responses`
-    feeds sequential `.yield_response()` calls (one per redirect hop).
+    `stream_responses` feeds sequential `.yield_response()` calls (one per
+    redirect hop).
     """
 
-    def __init__(self, get_responses=None, stream_responses=None):
-        self._get_responses = list(get_responses or [])
+    def __init__(self, stream_responses=None):
         self._stream_responses = list(stream_responses or [])
-        self.get_urls = []
         self.yield_urls = []
-        self.get_calls = []
         self.yield_calls = []
-
-    def get(self, url, **kwargs):
-        self.get_urls.append(url)
-        self.get_calls.append(kwargs)
-        item = self._get_responses.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
 
     @contextmanager
     def yield_response(self, method, url, **kwargs):
@@ -782,7 +776,7 @@ class TestVoicesCache:
             classmethod(lambda cls, backend: []),
         )
         assert voice_download.get_local_catalog() == []
-        assert fake_request.get_urls == []
+        assert fake_request.yield_urls == []
 
     def test_get_local_catalog_falls_back_to_the_bundled_snapshot(
         self, cache_path, bundled_path, monkeypatch
@@ -813,7 +807,7 @@ class TestVoicesCache:
         )
         result = voice_download.get_available_voices(force_online=False)
         assert result == []
-        assert fake_request.get_urls == []
+        assert fake_request.yield_urls == []
 
     def test_get_available_voices_refreshes_from_both_endpoints_when_forced(
         self, cache_path, monkeypatch
@@ -838,9 +832,9 @@ class TestVoicesCache:
         }
         rt_payload = {"some-rt-entry": {"base": "en_US-lessac-medium"}}
         fake_request = _FakeMureq(
-            get_responses=[
-                _FakeResponse(status=200, json_data=std_payload),
-                _FakeResponse(status=200, json_data=rt_payload),
+            stream_responses=[
+                _json_response(std_payload),
+                _json_response(rt_payload),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
@@ -852,7 +846,7 @@ class TestVoicesCache:
         result = voice_download.get_available_voices(force_online=True)
         assert [v.key for v in result] == ["en_US-lessac-medium"]
         assert result[0].has_rt_variant is True
-        assert fake_request.get_urls == [
+        assert fake_request.yield_urls == [
             voice_download.DEFAULT_PIPER_LIST_URL,
             voice_download.DEFAULT_RT_LIST_URL,
         ]
@@ -864,7 +858,7 @@ class TestVoicesCache:
         )
 
     def _offline_request(self, monkeypatch):
-        fake_request = _FakeMureq(get_responses=[RuntimeError("network down")])
+        fake_request = _FakeMureq(stream_responses=[RuntimeError("network down")])
         monkeypatch.setattr(download_infra, "request", fake_request)
         return fake_request
 
@@ -1947,19 +1941,41 @@ class TestHostingOverrides:
             "files": {"en/amy.onnx": {"size_bytes": 5, "md5_digest": "a"}},
         }
         fake_request = _FakeMureq(
-            get_responses=[
-                _FakeResponse(status=200, json_data={"en_US-amy-low": entry}),
-                _FakeResponse(status=200, json_data={}),
+            stream_responses=[
+                _json_response({"en_US-amy-low": entry}),
+                _json_response({}),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
 
         catalog._refresh_voices_cache()
 
-        assert fake_request.get_urls == [
+        assert fake_request.yield_urls == [
             "https://mirror.example/piper.json",
             "https://mirror.example/rt.json",
         ]
+
+    def test_the_voice_list_limit_is_5_mib(self):
+        assert catalog.MAX_CATALOG_BYTES == 5 * 1024 * 1024
+
+    @pytest.mark.parametrize("oversized", [0, 1], ids=["piper-list", "rt-list"])
+    def test_an_oversized_list_keeps_the_last_good_cache(
+        self, tmp_path, monkeypatch, oversized
+    ):
+        cache = tmp_path / "piper-voices.json"
+        cache.write_text("last good", encoding="utf-8")
+        monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
+        monkeypatch.setattr(catalog, "MAX_CATALOG_BYTES", 3)
+        responses = [_json_response({}), _json_response({})]
+        responses[oversized] = _FakeResponse(body=b"abcd")
+        monkeypatch.setattr(
+            download_infra, "request", _FakeMureq(stream_responses=responses)
+        )
+
+        with pytest.raises(RuntimeError, match="3-byte limit"):
+            catalog._refresh_voices_cache()
+
+        assert cache.read_text(encoding="utf-8") == "last good"
 
 
 _OVERSIZED_PADDING = "x" * (5 * 1024 * 1024)
@@ -2054,12 +2070,9 @@ class TestCatalogRefreshKeepsTheValidCache:
         cache.write_text("the valid cache")
         monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
         fake_request = _FakeMureq(
-            get_responses=[
-                _FakeResponse(
-                    status=200,
-                    json_data={"en_US-amy-low": {"key": "en_US-amy-low"}},
-                ),
-                _FakeResponse(status=200, json_data={}),
+            stream_responses=[
+                _json_response({"en_US-amy-low": {"key": "en_US-amy-low"}}),
+                _json_response({}),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
@@ -2074,9 +2087,9 @@ class TestCatalogRefreshKeepsTheValidCache:
         cache.write_text("the valid cache")
         monkeypatch.setattr(catalog, "PIPER_VOICES_JSON_LOCAL_CACHE", str(cache))
         fake_request = _FakeMureq(
-            get_responses=[
-                _FakeResponse(status=200, json_data={}),
-                _FakeResponse(status=200, json_data={}),
+            stream_responses=[
+                _json_response({}),
+                _json_response({}),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)
@@ -2107,9 +2120,9 @@ class TestCatalogRefreshKeepsTheValidCache:
             "files": {"en/amy.onnx": {"size_bytes": 5, "md5_digest": "a"}},
         }
         fake_request = _FakeMureq(
-            get_responses=[
-                _FakeResponse(status=200, json_data={"en_US-amy-low": entry}),
-                _FakeResponse(status=200, json_data={}),
+            stream_responses=[
+                _json_response({"en_US-amy-low": entry}),
+                _json_response({}),
             ]
         )
         monkeypatch.setattr(download_infra, "request", fake_request)

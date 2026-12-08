@@ -11,13 +11,13 @@ with helpers.import_bundled_library():
 
 PREVIEW_CHANNELS = 1
 PREVIEW_SAMPLE_RATE = 22050
+MAX_PREVIEW_BYTES = 5 * 1024 * 1024
 
 
 def play_remote_mp3(mp3_url: str) -> None:
-    response = download_infra.get_with_cert_fallback(mp3_url)
-    response.raise_for_status()
+    mp3 = download_infra.fetch_bytes(mp3_url, max_bytes=MAX_PREVIEW_BYTES)
     decoded = miniaudio.decode(
-        response.body, nchannels=PREVIEW_CHANNELS, sample_rate=PREVIEW_SAMPLE_RATE
+        mp3, nchannels=PREVIEW_CHANNELS, sample_rate=PREVIEW_SAMPLE_RATE
     )
     with tempfile.TemporaryDirectory() as tempdir:
         wav_file = os.path.join(tempdir, "speaker_0.wav")

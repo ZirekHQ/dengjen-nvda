@@ -88,16 +88,6 @@ def _log_fallback() -> None:
     )
 
 
-def get_with_cert_fallback(url, **kwargs):
-    try:
-        return request.get(url, **kwargs)
-    except HTTPException as exc:
-        if not _is_os_trust_store_gap(exc):
-            raise
-        _log_fallback()
-        return request.get(url, ssl_context=_fallback_ssl_context(), **kwargs)
-
-
 def _enter_response(stack, method, url, headers, kwargs):
     try:
         opened = request.yield_response(method, url, headers=headers, **kwargs)
@@ -115,7 +105,32 @@ def _enter_response(stack, method, url, headers, kwargs):
 @contextmanager
 def _yield_response_with_cert_fallback(method, url, headers=None, **kwargs):
     with ExitStack() as stack:
-        yield _enter_response(stack, method, url, headers, kwargs)
+        response = _enter_response(stack, method, url, headers, kwargs)
+        # mureq closes only the connection; on `Connection: close` the response owns the socket.
+        stack.callback(response.close)
+        yield response
+
+
+def _read_bounded(response, max_bytes):
+    body = response.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        raise RuntimeError(f"Download is larger than the {max_bytes}-byte limit")
+    # A sized read does not raise on a cut-off body; `length` is what is still due.
+    if response.length:
+        raise RuntimeError("Download is incomplete")
+    return body
+
+
+def fetch_bytes(url, *, max_bytes):
+    """GET `url` into memory, without following redirects.
+
+    Raises mureq.HTTPErrorStatus on a 4xx or 5xx status, and RuntimeError when
+    the body is larger than `max_bytes` or shorter than its declared length.
+    """
+    with _yield_response_with_cert_fallback("GET", url) as response:
+        if 400 <= response.status < 600:
+            raise request.HTTPErrorStatus(response.status)
+        return _read_bounded(response, max_bytes)
 
 
 def _redirect_target(url: str, response, label: str, sha256_checked: bool) -> str:

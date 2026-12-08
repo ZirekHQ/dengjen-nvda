@@ -412,11 +412,10 @@ class TestOnlinePanelControls:
         self, voice_manager, preview_module, monkeypatch
     ):
         fetched, played = [], []
-        response = SimpleNamespace(body=b"mp3", raise_for_status=lambda: None)
         monkeypatch.setattr(
             preview_module.download_infra,
-            "get_with_cert_fallback",
-            lambda url: fetched.append(url) or response,
+            "fetch_bytes",
+            lambda url, max_bytes: fetched.append((url, max_bytes)) or b"mp3",
         )
         monkeypatch.setattr(
             preview_module,
@@ -435,7 +434,7 @@ class TestOnlinePanelControls:
 
         voice_manager.play_remote_mp3("https://example.test/p.mp3")
 
-        assert fetched == ["https://example.test/p.mp3"]
+        assert fetched == [("https://example.test/p.mp3", 5 * 1024 * 1024)]
         assert [kind for kind, _ in played] == ["wav", "play"]
 
     def test_preview_button_reaches_on_preview(

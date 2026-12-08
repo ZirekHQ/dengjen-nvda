@@ -46,6 +46,9 @@ class _Response:
     def getheader(self, name, default=None):
         return self._headers.get(name, default)
 
+    def close(self):
+        pass
+
 
 def _redirect(location, status=302):
     return _Response(status, {"Location": location})
