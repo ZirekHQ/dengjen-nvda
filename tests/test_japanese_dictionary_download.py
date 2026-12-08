@@ -77,6 +77,34 @@ class TestVerifyArchive:
             download.verify_archive(archive)
 
 
+class TestDownloadWork:
+    @pytest.mark.parametrize(
+        ("pin", "wrong", "message"),
+        [
+            ("EXPECTED_SIZE", 1, "size"),
+            ("EXPECTED_SHA256", "0" * 64, "checksum"),
+        ],
+    )
+    def test_deletes_an_archive_that_fails_verification(
+        self, tmp_path, monkeypatch, pinned, pin, wrong, message
+    ):
+        source = _archive(tmp_path / "source.tar.gz", _valid_members())
+        pinned(source)
+        monkeypatch.setattr(download, pin, wrong)
+        monkeypatch.setattr(
+            download,
+            "download_archive",
+            lambda target, _progress: target.write_bytes(source.read_bytes()),
+        )
+        downloader = download.JapaneseDictionaryDownloader(success_callback=MagicMock())
+        downloader.download_dir = str(tmp_path)
+
+        with pytest.raises(ValueError, match=message):
+            downloader._download_work()
+
+        assert not (tmp_path / download.ARCHIVE_NAME).exists()
+
+
 class TestExtractDictionary:
     def test_installs_the_dictionary_directory(self, tmp_path):
         archive = _archive(tmp_path / "a.tar.gz", _valid_members())

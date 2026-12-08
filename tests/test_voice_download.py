@@ -475,6 +475,73 @@ def _melotts_tar(tmp_path, name="melo-en.tar.gz", manifest=None, extra=None):
     return _make_tar(tmp_path, name, members)
 
 
+_MANIFEST_BYTES = len(json.dumps(MELOTTS_MANIFEST).encode())
+_MELOTTS_TAR_BYTES = _MANIFEST_BYTES + len(b"model-bytes")
+
+
+class TestArchiveLimits:
+    def test_the_limits_are_256_members_2_gib_and_4_mib_of_metadata(self):
+        assert voice_download.MAX_ARCHIVE_MEMBERS == 256
+        assert voice_download.MAX_ARCHIVE_TOTAL_BYTES == 2 * 1024**3
+        assert archive_install.MAX_METADATA_BYTES == 4 * 1024**2
+
+    @pytest.mark.parametrize(
+        ("limit", "value"),
+        [
+            ("MAX_ARCHIVE_MEMBERS", 2),
+            ("MAX_ARCHIVE_TOTAL_BYTES", _MELOTTS_TAR_BYTES),
+        ],
+    )
+    def test_an_archive_at_a_limit_installs(self, tmp_path, monkeypatch, limit, value):
+        monkeypatch.setattr(voice_download, limit, value)
+
+        key = voice_download.install_voice_from_tar_archive(
+            str(_melotts_tar(tmp_path)), str(tmp_path / "voices")
+        )
+
+        assert key == "melotts-melo_en"
+
+    @pytest.mark.parametrize(
+        ("limit", "value"),
+        [
+            ("MAX_ARCHIVE_MEMBERS", 1),
+            ("MAX_ARCHIVE_TOTAL_BYTES", _MELOTTS_TAR_BYTES - 1),
+        ],
+    )
+    def test_an_archive_over_a_limit_is_rejected(
+        self, tmp_path, monkeypatch, limit, value
+    ):
+        monkeypatch.setattr(voice_download, limit, value)
+        tar_path = str(_melotts_tar(tmp_path))
+        voices_dir = tmp_path / "voices"
+        target = str(voices_dir)
+
+        with pytest.raises(archive_install.ArchiveLimitError, match="install limits"):
+            voice_download.install_voice_from_tar_archive(tar_path, target)
+
+        assert not voices_dir.exists()
+
+    def test_metadata_at_the_limit_installs(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(archive_install, "MAX_METADATA_BYTES", _MANIFEST_BYTES)
+
+        key = voice_download.install_voice_from_tar_archive(
+            str(_melotts_tar(tmp_path)), str(tmp_path / "voices")
+        )
+
+        assert key == "melotts-melo_en"
+
+    def test_metadata_over_the_limit_is_rejected(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(archive_install, "MAX_METADATA_BYTES", _MANIFEST_BYTES - 1)
+        tar_path = str(_melotts_tar(tmp_path))
+        voices_dir = tmp_path / "voices"
+        target = str(voices_dir)
+
+        with pytest.raises(archive_install.ArchiveLimitError, match="metadata"):
+            voice_download.install_voice_from_tar_archive(tar_path, target)
+
+        assert not voices_dir.exists()
+
+
 class TestInstallMeloTTSArchive:
     def test_installs_files_and_writes_a_melotts_sidecar(self, tmp_path):
         tar_path = _melotts_tar(tmp_path)
