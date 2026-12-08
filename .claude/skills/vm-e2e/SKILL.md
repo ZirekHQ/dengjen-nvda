@@ -29,6 +29,7 @@ The exit code is pytest's. Untracked test files run, so a throwaway probe test i
 1. VM is running: `vmrun list`; otherwise `vmrun -T ws start "$DENGJEN_VM_VMX" gui`.
    Never start it with `nogui`: on this host `vmware-vmx` then crashes and leaves
    the disk flagged for repair, and a snapshot taken after that cannot boot.
+   Shut it down with `vmrun -T ws stop "$DENGJEN_VM_VMX" soft`.
 2. A user is logged in on the guest console. `-interactive` attaches to that
    session; without it `GetForegroundWindow()` is always 0. Ask the user to log
    in; do not configure autologon.
