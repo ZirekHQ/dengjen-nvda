@@ -3,6 +3,10 @@ pytest-cov==7.1.0
 # test_md2html.py needs the real package; keep the version in step with requirements-build.txt.
 markdown==3.11.4
 
+# tests/app_profiles/ validates against the real configobj; NVDA bundles it,
+# so only a bare CI Python needs it explicitly.
+configobj==5.0.9
+
 # The vendored `grpc` eagerly imports grpc.aio, which needs this; NVDA's own
 # bundled Python already has it, so only a bare CI Python needs it explicitly.
 # Only tests_contract/ (Windows-only) exercises the real grpc, not a stub.

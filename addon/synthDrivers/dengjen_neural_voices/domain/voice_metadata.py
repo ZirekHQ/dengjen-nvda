@@ -6,7 +6,7 @@ Decouples NVDA-facing voice identity (name/language/model_type) from each
 the engine/catalog, not by us. Voices installed before this module existed
 have no sidecar; read_or_migrate() falls back to the legacy directory-name
 parse `DengjenVoice.from_path` used to do inline, and writes the sidecar so
-later reads skip the fallback.
+later reads skip the fallback. read() does the same parse without writing.
 """
 
 import json
@@ -47,13 +47,32 @@ def _parse_sidecar(text: str) -> VoiceMetadata:
     return VoiceMetadata(**data)
 
 
-def read_or_migrate(voice_dir: Path) -> VoiceMetadata:
+def _read_sidecar(voice_dir: Path) -> VoiceMetadata | None:
     sidecar_path = voice_dir / VOICE_METADATA_FILENAME
-    if sidecar_path.exists():
-        try:
-            return _parse_sidecar(sidecar_path.read_text(encoding="utf-8"))
-        except (OSError, TypeError, ValueError):
-            pass  # unreadable, malformed or wrong-shaped sidecar: fall through to the legacy-name migration below
+    if not sidecar_path.exists():
+        return None
+    try:
+        return _parse_sidecar(sidecar_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def read(voice_dir: Path) -> VoiceMetadata:
+    """Return the voice's metadata without writing to the folder.
+
+    Raises ValueError when the folder has no usable sidecar and its name is not a
+    legacy voice name.
+    """
+    found = _read_sidecar(voice_dir)
+    if found is not None:
+        return found
+    return _migrate_legacy_piper_directory_name(voice_dir)
+
+
+def read_or_migrate(voice_dir: Path) -> VoiceMetadata:
+    found = _read_sidecar(voice_dir)
+    if found is not None:
+        return found
 
     metadata = _migrate_legacy_piper_directory_name(voice_dir)
     try:

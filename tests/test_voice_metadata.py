@@ -10,9 +10,44 @@ import pytest
 from dengjen_neural_voices.domain.voice_metadata import (
     VOICE_METADATA_FILENAME,
     VoiceMetadata,
+    read,
     read_or_migrate,
     write,
 )
+
+
+class TestRead:
+    def test_reads_the_legacy_name_without_writing_a_sidecar(self, tmp_path):
+        voice_dir = tmp_path / "en_US-libritts-high"
+        voice_dir.mkdir()
+
+        assert read(voice_dir) == VoiceMetadata(
+            model_type="piper", name="libritts", language="en_US", description=""
+        )
+        assert list(voice_dir.iterdir()) == []
+
+    @pytest.mark.parametrize("sidecar", ["{not json", "[]"])
+    def test_unusable_sidecar_is_left_as_it_is(self, tmp_path, sidecar):
+        voice_dir = tmp_path / "en_US-libritts-high"
+        voice_dir.mkdir()
+        (voice_dir / VOICE_METADATA_FILENAME).write_text(sidecar, encoding="utf-8")
+
+        assert read(voice_dir).name == "libritts"
+        assert (voice_dir / VOICE_METADATA_FILENAME).read_text() == sidecar
+
+    def test_reads_an_existing_sidecar(self, tmp_path):
+        voice_dir = tmp_path / "kokoro"
+        voice_dir.mkdir()
+        write(voice_dir, VoiceMetadata("kokoro", "Heart", "en"))
+
+        assert read(voice_dir) == VoiceMetadata("kokoro", "Heart", "en")
+
+    def test_a_folder_without_a_voice_name_is_rejected(self, tmp_path):
+        voice_dir = tmp_path / "random"
+        voice_dir.mkdir()
+
+        with pytest.raises(ValueError):
+            read(voice_dir)
 
 
 class TestReadOrMigrate:

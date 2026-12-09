@@ -605,6 +605,12 @@ msgstr "ピッチ（0〜100、空白=デフォルト）:"
 msgid "Please enter an application name."
 msgstr "アプリケーション名を入力してください。"
 
+msgid "The application name cannot start with two underscores."
+msgstr ""
+
+msgid "{voice} (not installed)"
+msgstr ""
+
 msgid "Dengjen App Profiles"
 msgstr "Dengjen アプリプロファイル"
 
