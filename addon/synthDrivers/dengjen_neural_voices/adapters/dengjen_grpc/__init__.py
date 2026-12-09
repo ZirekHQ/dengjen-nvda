@@ -654,14 +654,40 @@ async def _replay_voice(voice_key, voice):
         await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(request)
 
 
-async def _restart_engine(cause):
-    """Relaunch the helper and reload every remembered voice onto it."""
-    try:
-        await _ensure_engine()
-        for voice_key, voice in list(LOADED_VOICES.items()):
+async def _replay_voices(voice_id):
+    """Reload each remembered voice; forget the ones that cannot be restored.
+
+    Returns the failure of ``voice_id`` itself, or None.
+    """
+    failure = None
+    for voice_key, voice in dict(LOADED_VOICES).items():
+        try:
             await _replay_voice(voice_key, voice)
+        except Exception as exc:
+            log.warning(f"Could not restore voice {voice_key}: {exc}")
+            LOADED_VOICES.pop(voice_key, None)
+            if voice_key == voice_id:
+                failure = exc
+    return failure
+
+
+async def _recover(voice_id):
+    await _ensure_engine()
+    return await _replay_voices(voice_id)
+
+
+async def _restart_engine(cause, voice_id):
+    """Relaunch the helper and reload the remembered voices onto it.
+
+    Shielded so that cancelling the utterance cannot leave voices unloaded on
+    the new helper.
+    """
+    try:
+        failure = await asyncio.shield(_recover(voice_id))
     except Exception as exc:
-        raise SynthesisError(_with_espeak_hint(str(exc))) from cause
+        failure = exc
+    if failure is not None:
+        raise SynthesisError(_with_espeak_hint(str(failure))) from cause
 
 
 async def speak(
@@ -798,4 +824,4 @@ class DengjenGrpcBackend:
                 if delivered or restarted or not _engine_exited():
                     raise SynthesisError(_with_espeak_hint(str(exc))) from exc
                 restarted = True
-                await _restart_engine(exc)
+                await _restart_engine(exc, backend_voice_id)

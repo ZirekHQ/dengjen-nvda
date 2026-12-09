@@ -67,8 +67,12 @@ def _speak_script(monkeypatch, *outcomes):
     return calls
 
 
-def _synthesize():
+def _stream():
     return backend.synthesize("v", "hi", None, None, None, None, False)
+
+
+def _synthesize():
+    return _drain(_stream())
 
 
 @pytest.fixture(autouse=True)
@@ -136,7 +140,7 @@ def test_a_dead_helper_is_restarted_voices_replayed_and_the_utterance_retried(
     dengjen_grpc._remember_voice("/B", "/b")
     calls = _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"), [b"x", b"y"])
 
-    assert _drain(_synthesize()) == [b"x", b"y"]
+    assert _synthesize() == [b"x", b"y"]
     assert len(restarts) == 1
     assert service.loads == ["/a", "/b"]
     assert [r.voice_key for r in service.options] == ["/A"]
@@ -149,7 +153,7 @@ def test_a_live_helper_is_not_restarted(monkeypatch, relaunch):
     monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", _Process(exited=False))
     _speak_script(monkeypatch, RuntimeError("bad text"))
     with pytest.raises(SynthesisError, match="bad text"):
-        _drain(_synthesize())
+        _synthesize()
     assert restarts == []
 
 
@@ -158,7 +162,7 @@ def test_no_helper_process_is_not_restarted(monkeypatch, relaunch):
     monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", None)
     _speak_script(monkeypatch, RuntimeError("boom"))
     with pytest.raises(SynthesisError):
-        _drain(_synthesize())
+        _synthesize()
     assert restarts == []
 
 
@@ -166,7 +170,7 @@ def test_a_second_failure_after_the_restart_is_raised(monkeypatch, relaunch):
     _, restarts = relaunch
     calls = _speak_script(monkeypatch, RuntimeError("one"), RuntimeError("two"))
     with pytest.raises(SynthesisError, match="two"):
-        _drain(_synthesize())
+        _synthesize()
     assert len(restarts) == 1
     assert len(calls) == 2
 
@@ -182,7 +186,7 @@ def test_failure_after_audio_was_delivered_is_not_retried(monkeypatch, relaunch)
     chunks = []
 
     async def run():
-        async for chunk in _synthesize():
+        async for chunk in _stream():
             chunks.append(chunk)
 
     with pytest.raises(SynthesisError, match="died mid-stream"):
@@ -196,10 +200,10 @@ def test_a_voice_that_returns_under_another_key_fails_the_utterance(
 ):
     service, _ = relaunch
     service.returned_key = "other"
-    dengjen_grpc._remember_voice("/A", "/a")
+    dengjen_grpc._remember_voice("v", "/a")
     _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
     with pytest.raises(SynthesisError, match="came back as other"):
-        _drain(_synthesize())
+        _synthesize()
 
 
 def test_a_relaunch_failure_surfaces_as_synthesis_error(monkeypatch):
@@ -209,7 +213,7 @@ def test_a_relaunch_failure_surfaces_as_synthesis_error(monkeypatch):
     monkeypatch.setattr(dengjen_grpc, "_ensure_engine", failing)
     _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
     with pytest.raises(SynthesisError, match="Failed to start"):
-        _drain(_synthesize())
+        _synthesize()
 
 
 def test_an_unreadable_process_state_counts_as_running(monkeypatch):
@@ -219,3 +223,75 @@ def test_an_unreadable_process_state_counts_as_running(monkeypatch):
 
     monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", Broken())
     assert dengjen_grpc._engine_exited() is False
+
+
+class _FlakyService(_Service):
+    def __init__(self, broken_paths):
+        super().__init__()
+        self.broken_paths = broken_paths
+
+    async def LoadVoice(self, request):
+        if request.path in self.broken_paths:
+            raise RuntimeError(f"missing {request.path}")
+        self.returned_key = request.path.lstrip("/")
+        return await super().LoadVoice(request)
+
+
+def _relaunch_with(monkeypatch, service):
+    async def fake_ensure_engine():
+        monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", service)
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
+
+
+def test_a_deleted_inactive_voice_does_not_block_the_active_voice(monkeypatch):
+    service = _FlakyService({"/gone"})
+    _relaunch_with(monkeypatch, service)
+    dengjen_grpc._remember_voice("old", "/gone")
+    dengjen_grpc._remember_voice("v", "/v")
+    _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"), [b"ok"])
+
+    assert _synthesize() == [b"ok"]
+    assert service.loads == ["/v"]
+    assert list(dengjen_grpc.LOADED_VOICES) == ["v"]
+
+
+def test_the_spoken_voice_failing_to_restore_fails_the_utterance_but_replays_the_rest(
+    monkeypatch,
+):
+    service = _FlakyService({"/v"})
+    _relaunch_with(monkeypatch, service)
+    dengjen_grpc._remember_voice("v", "/v")
+    dengjen_grpc._remember_voice("other", "/other")
+    _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
+
+    with pytest.raises(SynthesisError, match="missing /v"):
+        _synthesize()
+    assert service.loads == ["/other"]
+    assert list(dengjen_grpc.LOADED_VOICES) == ["other"]
+
+
+def test_cancelling_the_utterance_does_not_stop_the_voice_replay(monkeypatch):
+    service = _Service()
+    dengjen_grpc._remember_voice("A", "/a")
+    dengjen_grpc._remember_voice("B", "/b")
+    dengjen_grpc._remember_voice("C", "/c")
+
+    async def run():
+        monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", service)
+
+        async def fake_ensure_engine():
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
+        task = asyncio.ensure_future(
+            dengjen_grpc._restart_engine(RuntimeError("x"), "A")
+        )
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert service.loads == ["/a", "/b", "/c"]
