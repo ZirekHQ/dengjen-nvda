@@ -129,3 +129,25 @@ def test_rule049_target_voices_do_not_survive_an_explicit_shutdown(vm, ready, wo
     world.script.synth = [Synth([], RuntimeError("down")), Synth([b"pcm"])]
     run_synthesize(ready)
     assert names(world).count("LoadVoice") == 1
+
+
+@target_only
+def test_rule049_target_a_voice_that_cannot_be_restored_does_not_block_the_others(
+    ready, world
+):
+    keys = {"/fake/old.json": "old", "/fake/new.json": "new"}
+    world.script.unary["LoadVoice"] = lambda request: voice_info(
+        keys[request.kw["path"]]
+    )
+    ready.load_voice("/fake/old.json")
+    ready.load_voice("/fake/new.json")
+
+    def reload(request):
+        if request.kw["path"] == "/fake/old.json":
+            raise RuntimeError("model file missing")
+        return voice_info("new")
+
+    world.script.unary["LoadVoice"] = reload
+    assert crash_then_speak(world, ready, voice="new") == [b"pcm"]
+    paths = [r.kw["path"] for n, r in world.script.calls if n == "LoadVoice"]
+    assert paths[2:] == ["/fake/old.json", "/fake/new.json"]

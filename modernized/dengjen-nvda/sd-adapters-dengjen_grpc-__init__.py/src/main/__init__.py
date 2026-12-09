@@ -707,9 +707,18 @@ async def _replay_voice(key, voice):
         await service.SetSynthesisOptions(_settings_request(key, **voice.options))
 
 
-async def _replay_voices():
-    for key, voice in list(_STATE.voices.items()):
-        await _replay_voice(key, voice)
+async def _replay_voices(voice_id):
+    failure = None
+    for key, voice in dict(_STATE.voices).items():
+        try:
+            await _replay_voice(key, voice)
+        except Exception as exc:
+            log.warning(f"Could not restore voice {key}: {exc}")
+            _STATE.voices.pop(key, None)
+            if key == voice_id:
+                failure = exc
+    if failure is not None:
+        raise failure
 
 
 def _remember_voice(key, config_path):
@@ -722,12 +731,12 @@ def _remember_options(key, options):
         voice.options.update({k: v for k, v in options.items() if v is not None})
 
 
-async def _restart_engine(cause):
+async def _restart_engine(cause, voice_id):
     try:
         if _STATE.closing:
             raise RuntimeError("the add-on is shutting down")
         await _ensure_engine()
-        await _replay_voices()
+        await _replay_voices(voice_id)
     except Exception as exc:
         raise SynthesisError(_with_espeak_hint(str(exc))) from cause
 
@@ -823,4 +832,4 @@ class DengjenGrpcBackend:
                 if delivered or restarted or not _engine_exited():
                     raise SynthesisError(_with_espeak_hint(str(exc))) from exc
                 restarted = True
-                await _restart_engine(exc)
+                await _restart_engine(exc, backend_voice_id)
