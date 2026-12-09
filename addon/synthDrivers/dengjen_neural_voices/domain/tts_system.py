@@ -14,11 +14,13 @@ import operator
 import os
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
+from typing import ClassVar
 
 from languageHandler import normalizeLanguage
 
@@ -31,11 +33,26 @@ from ..const import (
     FALLBACK_SPEAKER_NAME,
     IGNORED_PUNCS,
 )
-from ..ports.tts_backend import TTSBackend
-from ..voice_migration import migrate_voices_directory
+from ..ports.tts_backend import LoadedVoice, TTSBackend
+from ..voice_migration import STAGING_SUFFIX, migrate_voices_directory
 from .model_profiles import SCALE_NAMES, profile_for
 from .voice_metadata import VOICE_METADATA_FILENAME
 from .voice_metadata import read_or_migrate as _read_or_migrate_voice_metadata
+
+_SAMPLE_WIDTH = 2
+_PUNCTUATION_GATE_LENGTH = 10
+_FAST_MARKER = "+RT"
+_LOAD_DEPENDENT = frozenset(
+    {
+        "config_path",
+        "default_scales",
+        "sample_rate",
+        "speakers",
+        "speaker_names",
+        "is_multi_speaker",
+        "default_speaker",
+    }
+)
 
 
 class VoiceNotFoundError(LookupError):
@@ -55,20 +72,23 @@ class Scales:
 
 class AudioProvider(ABC):
     @abstractmethod
-    def generate_audio(self) -> bytes:
+    def generate_audio(self) -> bytes | AsyncIterator[bytes]:
         """Generate audio."""
 
 
 class SilenceProvider(AudioProvider):
-    __slots__ = ["sample_rate", "time_ms"]
+    """16-bit silence lasting `time_ms` on a player with `channels` channels."""
 
-    def __init__(self, time_ms, sample_rate):
+    __slots__ = ["channels", "sample_rate", "time_ms"]
+
+    def __init__(self, time_ms: float, sample_rate: int, channels: int = 1):
         self.time_ms = time_ms
         self.sample_rate = sample_rate
+        self.channels = channels
 
-    def generate_audio(self):
-        num_samples = int((self.time_ms / 1000.0) * self.sample_rate)
-        return bytes(num_samples * 2)
+    def generate_audio(self) -> bytes:
+        frames = int((self.time_ms / 1000.0) * self.sample_rate)
+        return bytes(frames * _SAMPLE_WIDTH * self.channels)
 
 
 class SpeechProvider(AudioProvider):
@@ -76,49 +96,76 @@ class SpeechProvider(AudioProvider):
 
     __slots__ = ["speech_options", "text"]
 
-    def __init__(self, text, speech_options):
+    def __init__(self, text: str, speech_options: "SpeechOptions"):
         self.text = text
         self.speech_options = speech_options
 
-    def generate_audio(self):
+    def generate_audio(self) -> AsyncIterator[bytes]:
         return self.speech_options.speak_text(self.text)
 
 
-def _default_scale(profile, defaults, name):
-    value = profile.read(defaults, name)
-    return getattr(defaults, name) if value is None else value
+def _variant_keys(voice_key: str) -> tuple[str, str]:
+    """Return the (standard, fast) keys for `voice_key`."""
+    standard = voice_key.replace(_FAST_MARKER, "")
+    parts = standard.split("-")
+    if len(parts) != 3:
+        return voice_key, voice_key
+    language, name, quality = parts
+    return standard, f"{language}-{name}{_FAST_MARKER}-{quality}"
 
 
-_LOAD_DEPENDENT = frozenset(
-    {
-        "config_path",
-        "default_scales",
-        "sample_rate",
-        "speakers",
-        "speaker_names",
-        "is_multi_speaker",
-        "default_speaker",
-    }
-)
+def _default_scales(model_type: str, loaded: LoadedVoice) -> Scales:
+    profile = profile_for(model_type)
+
+    def scale(name: str) -> float:
+        value = profile.read(loaded.defaults, name)
+        return getattr(loaded.defaults, name) if value is None else value
+
+    return Scales(**{name: scale(name) for name in SCALE_NAMES})
 
 
-def _completed_future():
+def _completed_future() -> Future:
     future = Future()
     future.set_result(None)
     return future
 
 
-def _failed(future):
+def _failed(future: Future) -> bool:
     return future.done() and (future.cancelled() or future.exception() is not None)
+
+
+class _ProsodyOption:
+    """A live engine value, inert for model types that cannot tune it."""
+
+    def __set_name__(self, owner, name: str):
+        self._name = name
+
+    def __get__(self, voice, owner=None):
+        if voice is None:
+            return self
+        profile = profile_for(voice.model_type)
+        if self._name not in profile.tunable:
+            return None
+        options = voice.backend.get_synth_options(voice.remote_id)
+        return profile.read(options, self._name)
+
+    def __set__(self, voice, value: float):
+        profile = profile_for(voice.model_type)
+        if self._name in profile.tunable:
+            voice.backend.set_synth_options(
+                voice.remote_id, **profile.write_kwargs(self._name, value)
+            )
 
 
 @dataclass
 class DengjenVoice:
+    """An installed voice whose model loads in the background on first need."""
+
     key: str
     name: str
-    language: str
+    language: str | None
     description: str
-    location: str
+    location: Path
     backend: TTSBackend
     model_type: str = "piper"
     properties: Mapping[str, str] | None = field(default_factory=dict)
@@ -131,59 +178,60 @@ class DengjenVoice:
         default=None, init=False, repr=False, compare=False
     )
 
+    noise_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    length_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    noise_w: ClassVar[_ProsodyOption] = _ProsodyOption()
+
     @classmethod
-    def from_path(cls, path, backend):
+    def from_path(cls, path: str | os.PathLike, backend: TTSBackend):
+        """Describe the voice installed in `path`; ValueError if it is not one."""
         path = Path(path)
-        key = path.name
         metadata = _read_or_migrate_voice_metadata(path)
-        properties = {}
-        if metadata.model_type == "piper":
-            try:
-                _, _, quality = key.split("-")
-                properties["quality"] = quality.lower()
-            except ValueError:
-                pass  # non-3-part key: no quality metadata, not an error
+        parts = path.name.split("-")
+        has_quality = metadata.model_type == "piper" and len(parts) == 3
         return cls(
-            key=key,
+            key=path.name,
             name=metadata.name,
             language=normalizeLanguage(metadata.language),
             description=metadata.description,
             location=path,
             backend=backend,
             model_type=metadata.model_type,
-            properties=properties,
+            properties={"quality": parts[2].lower()} if has_quality else {},
         )
 
     @property
-    def is_loaded(self):
+    def is_loaded(self) -> bool:
         return bool(self.remote_id)
 
-    def begin_load(self):
+    def begin_load(self) -> Future:
+        """Return the one load shared by all callers; a failed load is retried."""
         with self._load_lock:
             if self.is_loaded:
                 return _completed_future()
-            current = self._load_future
-            if current is not None and not _failed(current):
-                return current
-            self._load_future = Future()
-            threading.Thread(
-                target=self._run_load,
-                args=(self._load_future,),
-                name="dengjen-voice-load",
-                daemon=True,
-            ).start()
+            if self._load_future is None or _failed(self._load_future):
+                self._load_future = Future()
+                self._start_load_thread(self._load_future)
             return self._load_future
 
-    def load(self):
+    def load(self) -> None:
         self.begin_load().result()
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str):
         if name not in _LOAD_DEPENDENT:
             raise AttributeError(name)
         self.load()
         return self.__dict__[name]
 
-    def _run_load(self, future):
+    def _start_load_thread(self, future: Future) -> None:
+        threading.Thread(
+            target=self._run_load,
+            args=(future,),
+            name="dengjen-voice-load",
+            daemon=True,
+        ).start()
+
+    def _run_load(self, future: Future) -> None:
         try:
             self._load_blocking()
         except BaseException as exc:
@@ -193,109 +241,65 @@ class DengjenVoice:
         else:
             future.set_result(None)
 
-    def _find_config_path(self):
-        candidates = [
+    def _load_blocking(self) -> None:
+        self.config_path = self._find_config_path()
+        self._apply_loaded(self.backend.load_voice(str(self.config_path)))
+
+    def _find_config_path(self) -> Path:
+        candidates = (
             p for p in self.location.glob("*.json") if p.name != VOICE_METADATA_FILENAME
-        ]
-        if not candidates:
+        )
+        config = min(candidates, key=lambda p: p.name != "config.json", default=None)
+        if config is None:
             raise RuntimeError(
                 f"Could not load voice from `{os.fspath(self.location)}`"
             )
-        return next(iter(sorted(candidates, key=lambda p: p.name != "config.json")))
+        return config
 
-    def _load_blocking(self):
-        self.config_path = self._find_config_path()
-        loaded = self.backend.load_voice(str(self.config_path))
-        self._apply_loaded(loaded)
-
-    def _apply_loaded(self, loaded):
-        profile = profile_for(self.model_type)
+    def _apply_loaded(self, loaded: LoadedVoice) -> None:
         self.supports_streaming_output = loaded.supports_streaming_output
-        self.default_scales = Scales(
-            **{
-                name: _default_scale(profile, loaded.defaults, name)
-                for name in SCALE_NAMES
-            }
-        )
+        self.default_scales = _default_scales(self.model_type, loaded)
         self.sample_rate = loaded.sample_rate
         self.speakers = loaded.speakers
-        self.speaker_names = list(self.speakers.values())
-        self.is_multi_speaker = bool(self.speakers)
+        self.speaker_names = list(loaded.speakers.values())
+        self.is_multi_speaker = bool(loaded.speakers)
         self.default_speaker = (
             loaded.defaults.speaker if self.is_multi_speaker else None
         )
+        # Last: a non-empty id is what tells other threads the voice is loaded.
         self.remote_id = loaded.backend_voice_id
 
-    def _get_prosody_option(self, name):
-        profile = profile_for(self.model_type)
-        if name not in profile.tunable:
-            return None
-        return profile.read(self.backend.get_synth_options(self.remote_id), name)
-
-    def _set_prosody_option(self, name, value):
-        profile = profile_for(self.model_type)
-        if name not in profile.tunable:
-            return
-        self.backend.set_synth_options(
-            self.remote_id, **profile.write_kwargs(name, value)
-        )
-
     @property
-    def speaker(self):
-        if self.is_multi_speaker:
-            options = self.backend.get_synth_options(self.remote_id)
-            return options.speaker
-        return FALLBACK_SPEAKER_NAME
+    def speaker(self) -> str | None:
+        if not self.is_multi_speaker:
+            return FALLBACK_SPEAKER_NAME
+        return self.backend.get_synth_options(self.remote_id).speaker
 
     @speaker.setter
-    def speaker(self, value):
+    def speaker(self, value: str):
         if self.is_multi_speaker:
             self.backend.set_synth_options(self.remote_id, speaker=value)
 
     @property
-    def noise_scale(self):
-        return self._get_prosody_option("noise_scale")
-
-    @noise_scale.setter
-    def noise_scale(self, value):
-        self._set_prosody_option("noise_scale", value)
+    def is_fast(self) -> bool:
+        return self.model_type == "piper" and _FAST_MARKER in self.key
 
     @property
-    def length_scale(self):
-        return self._get_prosody_option("length_scale")
-
-    @length_scale.setter
-    def length_scale(self, value):
-        self._set_prosody_option("length_scale", value)
-
-    @property
-    def noise_w(self):
-        return self._get_prosody_option("noise_w")
-
-    @noise_w.setter
-    def noise_w(self, value):
-        self._set_prosody_option("noise_w", value)
-
-    @property
-    def is_fast(self):
-        return self.model_type == "piper" and "+RT" in self.key
-
-    @property
-    def variant(self):
-        if self.model_type != "piper":
-            return "standard"
+    def variant(self) -> str:
         return "fast" if self.is_fast else "standard"
 
     @property
-    def standard_variant_key(self):
-        return DengjenTextToSpeechSystem.get_voice_variants(self.key)[0]
+    def standard_variant_key(self) -> str:
+        return _variant_keys(self.key)[0]
 
     @property
-    def fast_variant_key(self):
-        return DengjenTextToSpeechSystem.get_voice_variants(self.key)[1]
+    def fast_variant_key(self) -> str:
+        return _variant_keys(self.key)[1]
 
     async def synthesize(self, text, rate, volume, pitch, sentence_silence_ms):
-        if (len(text) < 10) and (set(text.strip()).issubset(IGNORED_PUNCS)):
+        if len(text) < _PUNCTUATION_GATE_LENGTH and IGNORED_PUNCS.issuperset(
+            text.strip()
+        ):
             return
         stream = self.backend.synthesize(
             self.remote_id,
@@ -315,67 +319,101 @@ class SpeechOptions:
 
     def __init__(
         self,
-        voice,
-        rate=None,
-        volume=None,
-        pitch=None,
-        sentence_silence_ms=None,
+        voice: DengjenVoice,
+        rate: float | None = None,
+        volume: float | None = None,
+        pitch: float | None = None,
+        sentence_silence_ms: float | None = None,
     ):
-        self.voice = None
         self.set_voice(voice)
         self.rate = rate
         self.volume = volume
         self.pitch = pitch
         self.sentence_silence_ms = sentence_silence_ms
 
-    def set_voice(self, voice: DengjenVoice):
+    def set_voice(self, voice: DengjenVoice) -> None:
         self.voice = voice
         voice.begin_load()
 
     @property
-    def speaker(self):
+    def speaker(self) -> str | None:
         return self.voice.speaker
 
     @speaker.setter
-    def speaker(self, value):
+    def speaker(self, value: str):
         self.voice.speaker = value
 
-    def copy(self):
+    def copy(self) -> "SpeechOptions":
         return copy.copy(self)
 
-    def speak_text(self, text):
+    def speak_text(self, text: str) -> AsyncIterator[bytes]:
         return self.voice.synthesize(
             text, self.rate, self.volume, self.pitch, self.sentence_silence_ms
         )
 
 
+def _family(language: str | None) -> str | None:
+    return None if language is None else language.split("_")[0]
+
+
+def _match_language(
+    voices: Sequence[DengjenVoice], language: str
+) -> DengjenVoice | None:
+    exact = (v for v in voices if v.language == language)
+    same_family = (v for v in voices if _family(v.language) == _family(language))
+    return next(chain(exact, same_family), None)
+
+
+class _DefaultedOption:
+    """A speech option that reads as `default` until it is set."""
+
+    def __init__(self, default: float):
+        self._default = default
+
+    def __set_name__(self, owner, name: str):
+        self._name = name
+
+    def __get__(self, system, owner=None):
+        if system is None:
+            return self
+        value = getattr(system.speech_options, self._name)
+        return self._default if value is None else value
+
+    def __set__(self, system, value: float):
+        setattr(system.speech_options, self._name, value)
+
+
 class DengjenTextToSpeechSystem:
+    volume = _DefaultedOption(DEFAULT_VOLUME)
+    rate = _DefaultedOption(DEFAULT_RATE)
+    pitch = _DefaultedOption(DEFAULT_PITCH)
+
+    get_voice_variants = staticmethod(_variant_keys)
+
     def __init__(
-        self, voices: Sequence[DengjenVoice], speech_options: SpeechOptions = None
+        self,
+        voices: Sequence[DengjenVoice],
+        speech_options: SpeechOptions | None = None,
     ):
         self.voices = voices
-        if speech_options is not None:
-            self.speech_options = speech_options
-        else:
+        if speech_options is None:
             try:
-                voice = self.voices[0]
+                first = voices[0]
             except IndexError:
-                raise VoiceNotFoundError("No voices found")
-            self.speech_options = SpeechOptions(voice=voice)
+                raise VoiceNotFoundError("No voices found") from None
+            speech_options = SpeechOptions(voice=first)
+        self.speech_options = speech_options
 
     @contextmanager
     def create_synthesis_context(self):
-        old_speech_options = self.speech_options.copy()
+        saved = self.speech_options.copy()
         try:
             yield
         finally:
-            self.speech_options = old_speech_options
+            self.speech_options = saved
 
-    def shutdown(self):
-        # No-op by design: the gRPC engine process outlives any single TTS
-        # system, so it is torn down by adapters/dengjen_grpc's atexit
-        # handler instead.
-        pass
+    def shutdown(self) -> None:
+        """Do nothing: the engine's adapter stops it when the process exits."""
 
     @property
     def voice(self) -> str:
@@ -383,13 +421,12 @@ class DengjenTextToSpeechSystem:
 
     @voice.setter
     def voice(self, new_voice: str):
-        for voice in self.voices:
-            if voice.key == new_voice:
-                self.speech_options.set_voice(voice)
-                return
-        raise VoiceNotFoundError(
-            f"A voice with the given key `{new_voice}` was not found"
-        )
+        match = next((v for v in self.voices if v.key == new_voice), None)
+        if match is None:
+            raise VoiceNotFoundError(
+                f"A voice with the given key `{new_voice}` was not found"
+            )
+        self.speech_options.set_voice(match)
 
     @property
     def speaker(self) -> str:
@@ -397,17 +434,17 @@ class DengjenTextToSpeechSystem:
 
     @speaker.setter
     def speaker(self, new_speaker: str):
-        if not self.speech_options.voice.is_multi_speaker:
+        voice = self.speech_options.voice
+        if not voice.is_multi_speaker:
             return
         if new_speaker == FALLBACK_SPEAKER_NAME:
-            self.speech_options.speaker = self.speech_options.voice.speakers[0]
-        elif new_speaker in self.speech_options.voice.speaker_names:
-            self.speech_options.speaker = new_speaker
-        else:
+            new_speaker = voice.speakers[min(voice.speakers)]
+        elif new_speaker not in voice.speaker_names:
             raise SpeakerNotFoundError(f"Speaker `{new_speaker}` was not found")
+        self.speech_options.speaker = new_speaker
 
     @property
-    def language(self) -> str:
+    def language(self) -> str | None:
         return self.speech_options.voice.language
 
     @language.setter
@@ -416,106 +453,73 @@ class DengjenTextToSpeechSystem:
         if voice is not self.speech_options.voice:
             self.speech_options.set_voice(voice)
 
-    def voice_for_language(self, new_language: str, current=None):
-        current = current or self.speech_options.voice
-        lang = normalizeLanguage(new_language)
-        if current.language == lang:
-            return current
-        lang_code = lang.split("_")[0] + "_"
-        possible_voices = []
-        for voice in self.voices:
-            if voice.language == lang:
-                return voice
-            elif voice.language.startswith(lang_code):
-                possible_voices.append(voice)
-        if possible_voices:
-            return possible_voices[0]
-        raise VoiceNotFoundError(
-            f"A voice with the given language `{new_language}` was not found"
-        )
+    def voice_for_language(
+        self, new_language: str, current: DengjenVoice | None = None
+    ) -> DengjenVoice:
+        """Pick `current` or a voice for `new_language`, else VoiceNotFoundError."""
+        current = self.speech_options.voice if current is None else current
+        language = normalizeLanguage(new_language)
+        match = None
+        if language is not None:
+            if current.language == language:
+                return current
+            match = _match_language(self.voices, language)
+        if match is None:
+            raise VoiceNotFoundError(
+                f"A voice with the given language `{new_language}` was not found"
+            )
+        return match
 
-    @property
-    def volume(self) -> float:
-        if self.speech_options.volume is None:
-            return DEFAULT_VOLUME
-        return self.speech_options.volume
-
-    @volume.setter
-    def volume(self, new_volume: float):
-        self.speech_options.volume = new_volume
-
-    @property
-    def rate(self) -> float:
-        if self.speech_options.rate is None:
-            return DEFAULT_RATE
-        return self.speech_options.rate
-
-    @rate.setter
-    def rate(self, new_rate: float):
-        self.speech_options.rate = new_rate
-
-    @property
-    def pitch(self) -> float:
-        if self.speech_options.pitch is None:
-            return DEFAULT_PITCH
-        return self.speech_options.pitch
-
-    @pitch.setter
-    def pitch(self, new_pitch: float):
-        self.speech_options.pitch = new_pitch
-
-    def get_voices(self):
+    def get_voices(self) -> Sequence[DengjenVoice]:
         return self.voices
 
-    def get_speakers(self):
-        if self.speech_options.voice.is_multi_speaker:
-            return self.speech_options.voice.speaker_names
-        else:
-            return [FALLBACK_SPEAKER_NAME]
+    def get_speakers(self) -> list[str]:
+        voice = self.speech_options.voice
+        if voice.is_multi_speaker:
+            return voice.speaker_names
+        return [FALLBACK_SPEAKER_NAME]
 
-    @staticmethod
-    def get_voice_variants(voice_key):
-        std_key = voice_key.replace("+RT", "")
-        try:
-            lang, name, quality = std_key.split("-")
-        except ValueError:
-            return voice_key, voice_key
-        rt_key = f"{lang}-{name}+RT-{quality}"
-        return std_key, rt_key
-
-    def create_speech_provider(self, text):
+    def create_speech_provider(self, text: str) -> SpeechProvider:
         return SpeechProvider(text, self.speech_options.copy())
 
-    def create_break_provider(self, time_ms):
-        return SilenceProvider(time_ms, self.speech_options.voice.sample_rate)
+    def create_break_provider(
+        self, time_ms: float, channels: int = 1
+    ) -> SilenceProvider:
+        sample_rate = self.speech_options.voice.sample_rate
+        return SilenceProvider(time_ms, sample_rate, channels)
 
     @classmethod
-    def load_piper_voices_from_nvda_config_dir(cls, backend):
-        migrate_voices_directory()
-        Path(DENGJEN_VOICES_DIR).mkdir(parents=True, exist_ok=True)
-        return sorted(
-            cls.load_voices_from_directory(DENGJEN_VOICES_DIR, backend),
-            key=operator.attrgetter("key"),
+    def load_piper_voices_from_nvda_config_dir(cls, backend: TTSBackend):
+        return cls._load_installed((DENGJEN_VOICES_DIR,), backend)
+
+    @classmethod
+    def load_all_voices_from_nvda_config_dir(cls, backend: TTSBackend):
+        return cls._load_installed(
+            (DENGJEN_VOICES_DIR, DENGJEN_KOKORO_VOICES_DIR), backend
         )
 
     @classmethod
-    def load_all_voices_from_nvda_config_dir(cls, backend):
+    def _load_installed(
+        cls, voices_directories: Iterable[str], backend: TTSBackend
+    ) -> list[DengjenVoice]:
         migrate_voices_directory()
-        rv = []
-        for voices_dir in (DENGJEN_VOICES_DIR, DENGJEN_KOKORO_VOICES_DIR):
-            Path(voices_dir).mkdir(parents=True, exist_ok=True)
-            rv.extend(cls.load_voices_from_directory(voices_dir, backend))
-        return sorted(rv, key=operator.attrgetter("key"))
+        voices = []
+        for directory in voices_directories:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            voices.extend(cls.load_voices_from_directory(directory, backend))
+        return sorted(voices, key=operator.attrgetter("key"))
 
     @classmethod
     def load_voices_from_directory(
-        cls, voices_directory, backend, *, directory_name_prefix="voice-"
-    ):
-        rv = []
-        for directory in (d for d in Path(voices_directory).iterdir() if d.is_dir()):
+        cls, voices_directory: str | os.PathLike, backend: TTSBackend
+    ) -> list[DengjenVoice]:
+        """List the voices in `voices_directory`, skipping unfinished imports."""
+        voices = []
+        for directory in Path(voices_directory).iterdir():
+            if not directory.is_dir() or directory.name.endswith(STAGING_SUFFIX):
+                continue
             try:
-                voice = DengjenVoice.from_path(directory, backend)
+                voices.append(DengjenVoice.from_path(directory, backend))
             except ValueError:
                 continue
-            rv.append(voice)
-        return rv
+        return voices

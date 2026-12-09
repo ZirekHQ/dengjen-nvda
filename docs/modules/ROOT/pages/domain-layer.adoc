@@ -81,7 +81,9 @@ that does not parse raises `ValueError`.
 
 `AppProfileManager` stores per-application settings (`voice`, `variant`, `speaker`, `rate`, `volume`,
 `pitch`) in NVDA's configuration under `speech/dengjen_neural_voices/app_profiles`, keyed by the
-lower-cased executable name. Rate, volume and pitch are clamped to 0-100.
+lower-cased executable name. Rate, volume and pitch are clamped to 0-100. The manager reaches the
+configuration through a `ProfileStore`; `adapters/nvda/profile_store.py` implements it over NVDA's
+configuration and holds the shared `app_profile_manager`.
 
 The global plugin applies them: on focus change it looks up the profile for the focused
 application, first restores the settings it previously overrode, then applies the new profile and

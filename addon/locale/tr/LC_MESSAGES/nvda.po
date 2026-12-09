@@ -550,6 +550,12 @@ msgstr ""
 msgid "Please enter an application name."
 msgstr ""
 
+msgid "The application name cannot start with two underscores."
+msgstr ""
+
+msgid "{voice} (not installed)"
+msgstr ""
+
 msgid "Rate"
 msgstr ""
 

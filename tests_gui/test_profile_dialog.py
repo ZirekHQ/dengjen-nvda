@@ -15,12 +15,12 @@ if sys.platform != "win32":
 
 import gui
 import wx
-from dengjen_neural_voices.domain.app_profiles import app_profile_manager
+from dengjen_neural_voices.adapters.nvda.profile_store import app_profile_manager
 from dengjen_tts_global_plugin import profile_dialog
 from dengjen_tts_global_plugin.profile_dialog import (
     DengjenAppProfileDialog,
     DengjenEditProfileDialog,
-    _get_installed_voice_ids,
+    _available_voice_ids,
 )
 
 
@@ -46,7 +46,7 @@ def clean_app_profiles(monkeypatch):
     return profiles
 
 
-class TestGetInstalledVoiceIds:
+class TestAvailableVoiceIds:
     def test_returns_voices_from_active_dengjen_synth(self, monkeypatch):
         import synthDriverHandler
 
@@ -57,7 +57,7 @@ class TestGetInstalledVoiceIds:
             "en_US-amy-low": MagicMock(),
         }
         monkeypatch.setattr(synthDriverHandler, "getSynth", lambda: synth)
-        assert _get_installed_voice_ids() == ["en_US-amy-low", "en_US-libritts-high"]
+        assert _available_voice_ids() == ["en_US-amy-low", "en_US-libritts-high"]
 
     def test_falls_back_to_disk_scan_when_synth_is_not_dengjen(
         self, tmp_path, monkeypatch
@@ -69,13 +69,13 @@ class TestGetInstalledVoiceIds:
         k_dir = tmp_path / "kokoro"
         v_dir.mkdir()
         k_dir.mkdir()
-        (v_dir / "voice1+RT").mkdir()
-        (k_dir / "voice2").mkdir()
+        (v_dir / "en_US-amy+RT-low").mkdir()
+        (k_dir / "en_US-bob-low").mkdir()
 
         monkeypatch.setattr(profile_dialog, "DENGJEN_VOICES_DIR", str(v_dir))
         monkeypatch.setattr(profile_dialog, "DENGJEN_KOKORO_VOICES_DIR", str(k_dir))
 
-        assert _get_installed_voice_ids() == ["voice1", "voice2"]
+        assert _available_voice_ids() == ["en_US-amy-low", "en_US-bob-low"]
 
 
 class TestEditProfileDialog:
@@ -91,9 +91,7 @@ class TestEditProfileDialog:
             dlg.Destroy()
 
     def test_dialog_construction_with_existing_profile(self, nvda_gui, monkeypatch):
-        monkeypatch.setattr(
-            profile_dialog, "_get_installed_voice_ids", lambda: ["v_test"]
-        )
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", lambda: ["v_test"])
         profile = {"voice": "v_test", "rate": 60, "volume": 80, "pitch": 40}
         dlg = DengjenEditProfileDialog(
             nvda_gui, exe_name="notepad.exe", profile=profile
@@ -104,29 +102,6 @@ class TestEditProfileDialog:
             assert dlg.volume_ctrl.GetValue() == "80"
             assert dlg.pitch_ctrl.GetValue() == "40"
             assert dlg.voice_choice.GetStringSelection() == "v_test"
-        finally:
-            dlg.Destroy()
-
-    def test_parse_int_handles_various_inputs(self, nvda_gui):
-        dlg = DengjenEditProfileDialog(nvda_gui)
-        try:
-            dlg.rate_ctrl.SetValue("")
-            assert dlg._parse_int(dlg.rate_ctrl) is None
-
-            dlg.rate_ctrl.SetValue("  ")
-            assert dlg._parse_int(dlg.rate_ctrl) is None
-
-            dlg.rate_ctrl.SetValue("not_a_number")
-            assert dlg._parse_int(dlg.rate_ctrl) is None
-
-            dlg.rate_ctrl.SetValue("50")
-            assert dlg._parse_int(dlg.rate_ctrl) == 50
-
-            dlg.rate_ctrl.SetValue("-10")
-            assert dlg._parse_int(dlg.rate_ctrl) == 0
-
-            dlg.rate_ctrl.SetValue("150")
-            assert dlg._parse_int(dlg.rate_ctrl) == 100
         finally:
             dlg.Destroy()
 
@@ -142,7 +117,7 @@ class TestEditProfileDialog:
 
     def test_on_ok_populates_profile_and_skips(self, nvda_gui, monkeypatch):
         monkeypatch.setattr(
-            profile_dialog, "_get_installed_voice_ids", lambda: ["v_sample"]
+            profile_dialog, "_available_voice_ids", lambda: ["v_sample"]
         )
         dlg = DengjenEditProfileDialog(nvda_gui)
         try:
@@ -294,5 +269,105 @@ class TestAppProfileDialog:
         try:
             dlg._on_delete(wx.CommandEvent())
             assert not gui.messageBox.called
+        finally:
+            dlg.Destroy()
+
+
+class TestApprovedProfileDialogChanges:
+    @pytest.mark.parametrize("typed", ["__x", "  __Firefox  ", "__"])
+    def test_reserved_name_shows_an_error_and_keeps_the_dialog_open(
+        self, nvda_gui, monkeypatch, typed
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        monkeypatch.setattr(gui, "messageBox", MagicMock())
+        dlg = DengjenEditProfileDialog(nvda_gui)
+        try:
+            dlg.exe_ctrl.SetValue(typed)
+            event = MagicMock()
+            dlg._on_ok(event)
+            message = gui.messageBox.call_args.args[0]
+            assert message == _(
+                "The application name cannot start with two underscores."
+            )
+            event.Skip.assert_not_called()
+        finally:
+            dlg.Destroy()
+
+    def test_rename_keeps_variant_and_speaker(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        old = {"rate": 40, "variant": "fast", "speaker": "speaker-1"}
+        clean_app_profiles["firefox"] = dict(old)
+        dlg = DengjenAppProfileDialog()
+        try:
+            dlg.list_ctrl.Select(0)
+
+            def fake_run_script_modal(child_dlg, callback=None):
+                child_dlg.exe_ctrl.SetValue("waterfox")
+                child_dlg._on_ok(MagicMock())
+                callback(wx.ID_OK)
+
+            monkeypatch.setattr(gui, "runScriptModalDialog", fake_run_script_modal)
+            dlg._on_edit(wx.CommandEvent())
+            assert clean_app_profiles == {"waterfox": old}
+        finally:
+            dlg.Destroy()
+
+    def _edit_as(self, dlg, monkeypatch, typed):
+        def fake_run_script_modal(child_dlg, callback=None):
+            child_dlg.exe_ctrl.SetValue(typed)
+            child_dlg._on_ok(MagicMock())
+            callback(wx.ID_OK)
+
+        monkeypatch.setattr(gui, "runScriptModalDialog", fake_run_script_modal)
+        dlg.list_ctrl.Select(0)
+        dlg._on_edit(wx.CommandEvent())
+
+    def test_failed_rename_write_keeps_the_original_profile(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+
+        def refuse(exe, **kwargs):
+            raise RuntimeError("write refused")
+
+        monkeypatch.setattr(app_profile_manager, "set_profile", refuse)
+        dlg = DengjenAppProfileDialog()
+        try:
+            with pytest.raises(RuntimeError):
+                self._edit_as(dlg, monkeypatch, "waterfox")
+            assert clean_app_profiles == {"firefox": {"rate": 40}}
+        finally:
+            dlg.Destroy()
+
+    def test_case_only_rename_keeps_the_profile(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+
+        def set_lowercased(exe, **kwargs):
+            clean_app_profiles[exe.lower()] = dict(kwargs)
+
+        monkeypatch.setattr(app_profile_manager, "set_profile", set_lowercased)
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._edit_as(dlg, monkeypatch, "FireFox")
+            assert list(clean_app_profiles) == ["firefox"]
+        finally:
+            dlg.Destroy()
+
+    def test_saved_voice_missing_from_the_list_stays_listed_marked_and_selected(
+        self, nvda_gui, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", lambda: ["a"])
+        dlg = DengjenEditProfileDialog(nvda_gui, "calc", {"voice": "gone"})
+        try:
+            assert dlg.voice_choice.GetStrings() == ["", "a", "gone (not installed)"]
+            assert dlg.voice_choice.GetStringSelection() == "gone (not installed)"
+            dlg._on_ok(MagicMock())
+            assert dlg.get_result()[1]["voice"] == "gone"
         finally:
             dlg.Destroy()

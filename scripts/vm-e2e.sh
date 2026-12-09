@@ -51,7 +51,7 @@ if errorlevel 1 (
   exit /b 1
 )
 taskkill /F /IM nvda.exe /T >nul 2>&1
-"${repo}\\.venv\\Scripts\\python.exe" -m pip install -q -r requirements-test-e2e.txt "pytest>=8.2" >> ${guest_log} 2>&1
+"${repo}\\.venv\\Scripts\\python.exe" -m pip install -q --only-binary :all: -r requirements-test-e2e.txt -r requirements-test-gui.txt -r requirements-test.txt >> ${guest_log} 2>&1
 if errorlevel 1 (
   echo DONE_EXIT_1>> ${guest_log}
   exit /b 1

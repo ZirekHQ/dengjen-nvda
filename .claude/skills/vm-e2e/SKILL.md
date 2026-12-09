@@ -34,7 +34,9 @@ The exit code is pytest's. Untracked test files run, so a throwaway probe test i
    session; without it `GetForegroundWindow()` is always 0. Ask the user to log
    in; do not configure autologon.
 3. Nothing else: each run idempotently provisions Python, the VC++ runtime, root certificates and the `.venv`
-   under `C:\Users\<user>\dengjen-nvda` (`scripts/vm-guest-provision.bat`).
+   under `C:\Users\<user>\dengjen-nvda` (`scripts/vm-guest-provision.bat`), then installs
+   `requirements-test-e2e.txt`, `requirements-test-gui.txt` and `requirements-test.txt` into it, so
+   `tests/`, `tests_gui/` and `tests_e2e/` all run (separate invocations).
 
 ## Gotchas
 

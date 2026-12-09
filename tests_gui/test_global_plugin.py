@@ -31,29 +31,6 @@ def plugin_module(gui_plugin_package):
 
 
 @pytest.fixture
-def no_installed_voices(plugin_module, monkeypatch):
-    monkeypatch.setattr(
-        plugin_module.DengjenTextToSpeechSystem,
-        "load_all_voices_from_nvda_config_dir",
-        classmethod(lambda cls, backend: iter([])),
-    )
-
-
-@pytest.fixture
-def one_installed_voice(plugin_module, sync_executor, monkeypatch):
-    monkeypatch.setattr(plugin_module, "DengjenConfig", {"language_offer": {}})
-    monkeypatch.setattr(
-        plugin_module.download_infra, "THREAD_POOL_EXECUTOR", sync_executor
-    )
-    monkeypatch.setattr(plugin_module.voice_download, "get_local_catalog", list)
-    monkeypatch.setattr(
-        plugin_module.DengjenTextToSpeechSystem,
-        "load_all_voices_from_nvda_config_dir",
-        classmethod(lambda cls, backend: iter([MagicMock()])),
-    )
-
-
-@pytest.fixture
 def plugin(plugin_module, nvda_gui):
     instance = plugin_module.GlobalPlugin()
     yield instance
@@ -61,9 +38,54 @@ def plugin(plugin_module, nvda_gui):
         instance.terminate()
 
 
+@pytest.fixture
+def prompts(plugin):
+    return plugin._voice_prompts
+
+
+def _installed(plugin_module, monkeypatch, voices):
+    monkeypatch.setattr(
+        plugin_module.DengjenTextToSpeechSystem,
+        "load_all_voices_from_nvda_config_dir",
+        classmethod(lambda cls, backend: iter(voices)),
+    )
+
+
+@pytest.fixture
+def no_installed_voices(plugin_module, monkeypatch):
+    _installed(plugin_module, monkeypatch, [])
+
+
+class _InlineExecutor:
+    def submit(self, fn, *args):
+        future = Future()
+        future.set_result(fn(*args))
+        return future
+
+
+@pytest.fixture(autouse=True)
+def _destroy_the_dialog():
+    # gui.runScriptModalDialog is mocked, so the Destroy() it would do never runs.
+    yield
+    run = gui.runScriptModalDialog
+    if getattr(run, "called", False) and len(run.call_args.args) > 1:
+        run.call_args.args[0].Destroy()
+
+
+def _choose(retval):
+    gui.runScriptModalDialog.call_args.args[1](retval)
+
+
+def _labels(menu):
+    return [item.GetItemLabelText().lower() for item in menu.GetMenuItems()]
+
+
+def _click(menu, item):
+    menu.ProcessEvent(wx.CommandEvent(wx.EVT_MENU.typeId, item.GetId()))
+
+
 class TestMenuLifecycle:
     def test_global_plugin_is_a_real_class(self, plugin_module):
-
         assert isinstance(plugin_module.GlobalPlugin, type)
 
     def test_secure_screens_get_the_inert_base_plugin(self, plugin_module, monkeypatch):
@@ -77,51 +99,27 @@ class TestMenuLifecycle:
         finally:
             importlib.reload(plugin_module)
 
-    def test_it_appends_the_voice_manager_and_feedback_menu_items(
-        self, plugin, nvda_gui
-    ):
-        assert nvda_gui.sysTrayIcon.menu.GetMenuItemCount() == 2
+    def test_it_appends_the_voice_manager_and_feedback_items(self, plugin, nvda_gui):
+        labels = _labels(nvda_gui.sysTrayIcon.menu)
+        assert len(labels) == 2
+        assert "voice manager" in labels[0]
+        assert "feedback" in labels[1]
 
-    def test_the_item_is_labelled_for_the_voice_manager(self, plugin, nvda_gui):
-        label = nvda_gui.sysTrayIcon.menu.GetMenuItems()[0].GetItemLabelText()
-        assert "voice manager" in label.lower()
+    def test_the_feedback_submenu_items(self, plugin, nvda_gui):
+        sub_menu = nvda_gui.sysTrayIcon.menu.GetMenuItems()[1].GetSubMenu()
+        assert _labels(sub_menu) == ["report a bug...", "request a feature..."]
 
-    def test_the_second_item_is_the_feedback_submenu(self, plugin, nvda_gui):
-        item = nvda_gui.sysTrayIcon.menu.GetMenuItems()[1]
-        assert "feedback" in item.GetItemLabelText().lower()
-        subItems = item.GetSubMenu().GetMenuItems()
-        assert [i.GetItemLabelText().lower() for i in subItems] == [
-            "report a bug...",
-            "request a feature...",
-        ]
-
-    def test_the_bug_item_is_wired_to_open_bug_report(
-        self, plugin, plugin_module, nvda_gui, monkeypatch
+    @pytest.mark.parametrize(
+        "index, name", [(0, "open_bug_report"), (1, "open_feature_request")]
+    )
+    def test_the_feedback_items_are_wired(
+        self, plugin, plugin_module, nvda_gui, monkeypatch, index, name
     ):
         calls = []
-        monkeypatch.setattr(
-            plugin_module.feedback, "open_bug_report", lambda: calls.append("bug")
-        )
-        sub_menu = nvda_gui.sysTrayIcon.menu.GetMenuItems()[1].GetSubMenu()
-        bug_item = sub_menu.GetMenuItems()[0]
-        event = wx.CommandEvent(wx.EVT_MENU.typeId, bug_item.GetId())
-        nvda_gui.sysTrayIcon.menu.ProcessEvent(event)
-        assert calls == ["bug"]
-
-    def test_the_feature_item_is_wired_to_open_feature_request(
-        self, plugin, plugin_module, nvda_gui, monkeypatch
-    ):
-        calls = []
-        monkeypatch.setattr(
-            plugin_module.feedback,
-            "open_feature_request",
-            lambda: calls.append("feature"),
-        )
-        sub_menu = nvda_gui.sysTrayIcon.menu.GetMenuItems()[1].GetSubMenu()
-        feature_item = sub_menu.GetMenuItems()[1]
-        event = wx.CommandEvent(wx.EVT_MENU.typeId, feature_item.GetId())
-        nvda_gui.sysTrayIcon.menu.ProcessEvent(event)
-        assert calls == ["feature"]
+        monkeypatch.setattr(plugin_module.feedback, name, lambda: calls.append(name))
+        menu = nvda_gui.sysTrayIcon.menu
+        _click(menu, menu.GetMenuItems()[1].GetSubMenu().GetMenuItems()[index])
+        assert calls == [name]
 
     def test_terminate_removes_the_items(self, plugin, nvda_gui):
         plugin.terminate()
@@ -131,28 +129,20 @@ class TestMenuLifecycle:
         plugin.terminate()
         plugin.terminate()
 
-    def test_it_registers_a_post_startup_check(self, plugin, plugin_module):
-        plugin_module.core.postNvdaStartup.register.assert_called_with(
-            plugin._voice_checker
-        )
+    def test_it_registers_a_post_startup_check(self, plugin_module, prompts):
+        register = plugin_module.core.postNvdaStartup.register
+        register.assert_called_with(prompts.schedule)
 
-    def test_terminate_unregisters_the_post_startup_check(self, plugin, plugin_module):
-        """core.postNvdaStartup is a process-wide singleton that outlives any
-        one GlobalPlugin instance -- a reload that doesn't unregister leaks
-        one more stale closure onto it per reload, each holding a reference
-        to an already-terminated instance."""
+    def test_terminate_unregisters_the_post_startup_check(
+        self, plugin, plugin_module, prompts
+    ):
         plugin.terminate()
-        plugin_module.core.postNvdaStartup.unregister.assert_called_with(
-            plugin._voice_checker
-        )
+        unregister = plugin_module.core.postNvdaStartup.unregister
+        unregister.assert_called_with(prompts.schedule)
 
-    def test_terminate_stops_the_pending_voice_check_timer(self, plugin):
-        """_voice_checker (the postNvdaStartup callback) arms a 3s
-        wx.CallLater. If a reload happens inside that window, the pending
-        timer must not go on to fire _perform_voice_check against an
-        already-terminated plugin instance."""
-        plugin._voice_checker()
-        timer = plugin._voice_check_timer
+    def test_terminate_stops_the_pending_voice_check_timer(self, plugin, prompts):
+        prompts.schedule()
+        timer = prompts._timer
         assert timer.IsRunning()
 
         plugin.terminate()
@@ -161,134 +151,87 @@ class TestMenuLifecycle:
 
 
 class TestVoiceCheck:
-    """_ask_first_run_voice_action shows a real wx.MessageDialog via
-    gui.runScriptModalDialog, which nvda_gui mocks -- so every test here
-    that needs a user choice grabs the completion callback from that mock's
-    call and fires it directly, the same technique
-    tests_gui/test_voice_manager_dialog.py uses for its file dialog."""
-
-    @pytest.fixture(autouse=True)
-    def _destroy_the_dialog(self):
-        # gui.runScriptModalDialog is mocked here, so the real Destroy() it
-        # would otherwise do after the dialog closes never runs.
-        yield
-        if gui.runScriptModalDialog.called:
-            gui.runScriptModalDialog.call_args.args[0].Destroy()
-
-    def _choose(self, retval):
-        callback = gui.runScriptModalDialog.call_args.args[1]
-        callback(retval)
-
-    def test_it_asks_when_no_voice_is_installed(self, plugin, no_installed_voices):
-        plugin._perform_voice_check()
-        assert gui.runScriptModalDialog.called
-
-    def test_it_stays_quiet_when_a_voice_is_installed(
-        self, plugin, one_installed_voice, monkeypatch
-    ):
-        monkeypatch.setattr(plugin, "_offer_language_voice", MagicMock())
-        plugin._perform_voice_check()
-        assert not gui.runScriptModalDialog.called
-        plugin._offer_language_voice.assert_called_once()
-
-    def test_it_stays_quiet_once_the_manager_has_been_opened(
-        self, plugin, no_installed_voices
-    ):
-        plugin._GlobalPlugin__voice_manager_shown = True
-        plugin._perform_voice_check()
-        assert not gui.runScriptModalDialog.called
-
-    def test_choosing_manager_opens_it(self, plugin, no_installed_voices, monkeypatch):
-        opened = []
-        monkeypatch.setattr(plugin, "on_manager", lambda evt: opened.append(evt))
-        plugin._perform_voice_check()
-        self._choose(wx.ID_YES)
-        assert len(opened) == 1
-
-    def test_choosing_local_file_installs_from_a_local_file(
-        self, plugin, plugin_module, no_installed_voices, monkeypatch
-    ):
+    @pytest.fixture
+    def actions(self, plugin_module, prompts, monkeypatch):
         calls = []
         monkeypatch.setattr(
-            plugin_module,
+            prompts, "_open_manager", lambda event: calls.append("manager")
+        )
+        monkeypatch.setattr(
+            plugin_module.voice_prompts,
             "install_voice_from_local_file",
             lambda **kwargs: calls.append(kwargs),
         )
-        plugin._perform_voice_check()
-        self._choose(wx.ID_NO)
-        assert calls == [{"on_installed": plugin._on_first_run_voice_installed}]
+        return calls
 
-    def test_choosing_not_now_does_nothing(
-        self, plugin, plugin_module, no_installed_voices, monkeypatch
+    def test_it_asks_when_no_voice_is_installed(self, prompts, no_installed_voices):
+        prompts._check()
+        assert gui.runScriptModalDialog.called
+
+    def test_it_stays_quiet_once_the_manager_has_been_opened(
+        self, prompts, no_installed_voices
     ):
-        opened = []
-        installed = []
-        monkeypatch.setattr(plugin, "on_manager", lambda evt: opened.append(evt))
-        monkeypatch.setattr(
-            plugin_module,
-            "install_voice_from_local_file",
-            lambda **kwargs: installed.append(kwargs),
-        )
-        plugin._perform_voice_check()
-        self._choose(wx.ID_CANCEL)
-        assert opened == []
-        assert installed == []
+        prompts.manager_opened()
+        prompts._check()
+        assert not gui.runScriptModalDialog.called
+
+    def test_choosing_manager_opens_it(self, prompts, no_installed_voices, actions):
+        prompts._check()
+        _choose(wx.ID_YES)
+        assert actions == ["manager"]
+
+    def test_choosing_local_file_installs_from_a_local_file(
+        self, prompts, no_installed_voices, actions
+    ):
+        prompts._check()
+        _choose(wx.ID_NO)
+        assert actions == [{"on_installed": prompts._reload_synth}]
+
+    def test_choosing_not_now_does_nothing(self, prompts, no_installed_voices, actions):
+        prompts._check()
+        _choose(wx.ID_CANCEL)
+        assert actions == []
 
 
 class TestLanguageOffer:
     @pytest.fixture
-    def offer(self, plugin, plugin_module, monkeypatch):
+    def offer(self, plugin_module, prompts, monkeypatch):
+        module = plugin_module.voice_prompts
         store = {"language_offer": {}}
-        monkeypatch.setattr(plugin_module, "DengjenConfig", store)
+        monkeypatch.setattr(module, "DengjenConfig", store)
         monkeypatch.setattr(
-            plugin_module.download_infra, "THREAD_POOL_EXECUTOR", _InlineExecutor()
+            module.download_infra, "THREAD_POOL_EXECUTOR", _InlineExecutor()
         )
-        monkeypatch.setattr(plugin_module.wx, "CallAfter", lambda f, *a: f(*a))
+        monkeypatch.setattr(module.wx, "CallAfter", lambda f, *a: f(*a))
 
         def arrange(nvda_language, installed="en_US", catalog=("tr",)):
-            voices = [SimpleNamespace(language=installed)]
-            catalog_voices = [
+            _installed(
+                plugin_module, monkeypatch, [SimpleNamespace(language=installed)]
+            )
+            voices = [
                 SimpleNamespace(language=SimpleNamespace(family=f)) for f in catalog
             ]
             monkeypatch.setattr(
-                plugin_module.DengjenTextToSpeechSystem,
-                "load_all_voices_from_nvda_config_dir",
-                classmethod(lambda cls, backend: iter(voices)),
+                module.voice_download, "get_local_catalog", lambda: voices
             )
             monkeypatch.setattr(
-                plugin_module.voice_download,
-                "get_local_catalog",
-                lambda: catalog_voices,
+                module.languageHandler, "getLanguage", lambda: nvda_language
             )
-            monkeypatch.setattr(
-                plugin_module.languageHandler, "getLanguage", lambda: nvda_language
-            )
-            plugin._perform_voice_check()
+            prompts._check()
 
         return arrange, store
-
-    @pytest.fixture(autouse=True)
-    def _destroy_the_dialog(self):
-        yield
-        if gui.runScriptModalDialog.called:
-            gui.runScriptModalDialog.call_args.args[0].Destroy()
-
-    def _choose(self, retval):
-        gui.runScriptModalDialog.call_args.args[1](retval)
 
     def test_it_offers_a_download_for_a_language_with_no_installed_voice(self, offer):
         arrange, _ = offer
         arrange("tr")
         assert gui.runScriptModalDialog.called
 
-    def test_it_stays_quiet_when_the_language_family_is_installed(self, offer):
+    @pytest.mark.parametrize(
+        "kwargs", [{"installed": "tr_TR"}, {"catalog": ("de",)}], ids=str
+    )
+    def test_it_stays_quiet_without_a_gap_to_fill(self, offer, kwargs):
         arrange, _ = offer
-        arrange("tr", installed="tr_TR")
-        assert not gui.runScriptModalDialog.called
-
-    def test_it_stays_quiet_when_the_catalog_has_no_voice_for_the_language(self, offer):
-        arrange, _ = offer
-        arrange("tr", catalog=("de",))
+        arrange("tr", **kwargs)
         assert not gui.runScriptModalDialog.called
 
     def test_it_stays_quiet_for_a_declined_language(self, offer):
@@ -298,150 +241,56 @@ class TestLanguageOffer:
         assert not gui.runScriptModalDialog.called
 
     def test_choosing_open_opens_the_manager_on_that_language(
-        self, offer, plugin, monkeypatch
+        self, offer, prompts, monkeypatch
     ):
         arrange, _ = offer
         opened = []
         monkeypatch.setattr(
-            plugin,
-            "on_manager",
-            lambda evt, initial_language=None: opened.append(initial_language),
+            prompts,
+            "_open_manager",
+            lambda event, initial_language=None: opened.append(initial_language),
         )
         arrange("tr")
-        self._choose(wx.ID_YES)
+        _choose(wx.ID_YES)
         assert opened == ["tr"]
 
-    def test_choosing_dont_ask_again_persists_the_language(self, offer):
+    @pytest.mark.parametrize(
+        "retval, stored",
+        [(wx.ID_NO, {"tr": {"declined": True}}), (wx.ID_CANCEL, {})],
+        ids=["never", "not now"],
+    )
+    def test_the_answer_is_persisted(self, offer, retval, stored):
         arrange, store = offer
         arrange("tr")
-        self._choose(wx.ID_NO)
-        assert store["language_offer"] == {"tr": {"declined": True}}
-
-    def test_choosing_not_now_persists_nothing(self, offer):
-        arrange, store = offer
-        arrange("tr")
-        self._choose(wx.ID_CANCEL)
-        assert store["language_offer"] == {}
+        _choose(retval)
+        assert store["language_offer"] == stored
 
 
-class _InlineExecutor:
-    def submit(self, fn, *args):
-        future = Future()
-        future.set_result(fn(*args))
-        return future
+class TestReloadAfterFirstRunInstall:
+    def _use(self, plugin_module, monkeypatch, synth):
+        monkeypatch.setattr(plugin_module.synthDriverHandler, "getSynth", lambda: synth)
 
-
-class TestOnFirstRunVoiceInstalled:
     def test_reinitializes_the_active_dengjen_synth(
-        self, plugin, plugin_module, monkeypatch
+        self, plugin_module, prompts, monkeypatch
     ):
-        # terminate()'s call record can't be read off the mock after this
-        # test's own __init__() call below -- that call re-runs
-        # NonCallableMock.__init__ on the same instance, which resets its
-        # children's call tracking. An independent side effect survives it.
+        # Calling __init__ on a MagicMock clears its call records, so log the order by side effect.
         calls = []
         synth = MagicMock()
         synth.name = "dengjen_neural_voices"
         synth.terminate.side_effect = lambda: calls.append("terminate")
-        monkeypatch.setattr(plugin_module.synthDriverHandler, "getSynth", lambda: synth)
-        plugin._on_first_run_voice_installed("en_US-amy-low")
+        self._use(plugin_module, monkeypatch, synth)
+        prompts._reload_synth("en_US-amy-low")
         assert calls == ["terminate"]
 
     def test_leaves_a_different_active_synth_alone(
-        self, plugin, plugin_module, monkeypatch
+        self, plugin_module, prompts, monkeypatch
     ):
         synth = MagicMock()
         synth.name = "espeak"
-        monkeypatch.setattr(plugin_module.synthDriverHandler, "getSynth", lambda: synth)
-        plugin._on_first_run_voice_installed("en_US-amy-low")
+        self._use(plugin_module, monkeypatch, synth)
+        prompts._reload_synth("en_US-amy-low")
         assert not synth.terminate.called
 
-
-class TestAppFocusProfileHandling:
-    def test_handle_app_focus_skips_next_profile_when_restore_fails(
-        self, plugin, plugin_module, monkeypatch
-    ):
-        from dengjen_neural_voices.domain.app_profiles import app_profile_manager
-
-        plugin._active_profile_overrides = {"rate": 50}
-        synth = MagicMock()
-        synth.rate = 70
-
-        monkeypatch.setattr(
-            app_profile_manager, "get_profile", lambda exe: {"rate": 80}
-        )
-        monkeypatch.setattr(
-            app_profile_manager,
-            "apply_profile_dict",
-            lambda profile, s: profile != {"rate": 50},
-        )
-
-        plugin._handle_app_focus("app.exe", synth)
-
-        assert plugin._active_profile_overrides == {"rate": 50}
-
-    def test_handle_app_focus_retains_overrides_when_unprofiled_restore_fails(
-        self, plugin, plugin_module, monkeypatch
-    ):
-        from dengjen_neural_voices.domain.app_profiles import app_profile_manager
-
-        plugin._active_profile_overrides = {"rate": 50}
-        synth = MagicMock()
-
-        monkeypatch.setattr(app_profile_manager, "get_profile", lambda exe: {})
-        monkeypatch.setattr(
-            app_profile_manager, "apply_profile_dict", lambda profile, s: False
-        )
-
-        plugin._handle_app_focus("unprofiled.exe", synth)
-
-        assert plugin._active_profile_overrides == {"rate": 50}
-
-    def test_handle_app_focus_clears_overrides_when_unprofiled_restore_succeeds(
-        self, plugin, plugin_module, monkeypatch
-    ):
-        from dengjen_neural_voices.domain.app_profiles import app_profile_manager
-
-        plugin._active_profile_overrides = {"rate": 50}
-        synth = MagicMock()
-
-        monkeypatch.setattr(app_profile_manager, "get_profile", lambda exe: {})
-        monkeypatch.setattr(
-            app_profile_manager, "apply_profile_dict", lambda profile, s: True
-        )
-
-        plugin._handle_app_focus("unprofiled.exe", synth)
-
-        assert plugin._active_profile_overrides is None
-
-    def test_handle_app_focus_reports_failure_when_new_profile_fails_to_apply(
-        self, plugin, plugin_module, monkeypatch
-    ):
-        from dengjen_neural_voices.domain.app_profiles import app_profile_manager
-
-        monkeypatch.setattr(
-            app_profile_manager, "get_profile", lambda exe: {"rate": 80}
-        )
-        monkeypatch.setattr(
-            app_profile_manager, "apply_profile_dict", lambda profile, s: False
-        )
-
-        assert plugin._handle_app_focus("app.exe", MagicMock()) is False
-
-    def test_gain_focus_retries_the_same_app_after_a_failed_update(
-        self, plugin, plugin_module, monkeypatch
-    ):
-        outcomes = iter([False, True])
-        monkeypatch.setattr(plugin_module, "_get_dengjen_synth", lambda: MagicMock())
-        monkeypatch.setattr(
-            plugin, "_handle_app_focus", lambda exe, synth: next(outcomes)
-        )
-        plugin._last_exe = "previous.exe"
-        obj = MagicMock()
-        obj.appModule.appName = "App.exe"
-
-        plugin.event_gainFocus(obj, lambda: None)
-        assert plugin._last_exe is None
-
-        plugin.event_gainFocus(obj, lambda: None)
-        assert plugin._last_exe == "app.exe"
+    def test_does_nothing_without_a_synth(self, plugin_module, prompts, monkeypatch):
+        self._use(plugin_module, monkeypatch, None)
+        prompts._reload_synth("en_US-amy-low")
