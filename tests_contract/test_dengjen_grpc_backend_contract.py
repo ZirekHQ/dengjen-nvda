@@ -175,3 +175,34 @@ class TestDengjenGrpcBackendContract:
 
         expected_min_extra_bytes = int(loaded.sample_rate * (pause_ms / 1000.0)) * 2
         assert bytes_with_pause - bytes_without_pause >= expected_min_extra_bytes
+
+
+def _speak_once(backend, voice_id):
+    @aio.asyncio_coroutine_to_concurrent_future
+    async def _collect():
+        return [
+            chunk
+            async for chunk in backend.synthesize(
+                voice_id, "hello", None, None, None, None, False
+            )
+        ]
+
+    return _collect().result(timeout=CALL_TIMEOUT * 3)
+
+
+def test_an_utterance_after_the_helper_was_killed_restarts_it_and_still_speaks(
+    downloaded_voice,
+):
+    own_backend = DengjenGrpcBackend()
+    own_backend.initialize()
+    try:
+        voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+        assert _speak_once(own_backend, voice_id)
+        dead = dengjen_grpc.GRPC_SERVER_PROCESS
+        dead.kill()
+        dead.wait(timeout=10)
+
+        assert _speak_once(own_backend, voice_id)
+        assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
+    finally:
+        own_backend.shutdown()
