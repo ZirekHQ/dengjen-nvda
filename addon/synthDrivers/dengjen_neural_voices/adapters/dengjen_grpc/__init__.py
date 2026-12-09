@@ -90,6 +90,7 @@ CHANNEL = None
 CHANNEL_PORT = None
 CHANNEL_AUTH_TOKEN = None
 DENGJEN_GRPC_SERVICE = None
+LOADED_VOICES = {}
 SERVER_CHECK_TIMEOUT = 15
 
 
@@ -400,8 +401,7 @@ def _channel_interceptors():
     return client_interceptors(DENGJEN_GRPC_AUTH_TOKEN)
 
 
-@aio.asyncio_coroutine_to_concurrent_future
-async def initialize():
+async def _ensure_engine():
     global CHANNEL, CHANNEL_PORT, CHANNEL_AUTH_TOKEN, DENGJEN_GRPC_SERVICE
     grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
     await aio.run_in_executor(_reap_if_needed, grpc_server_exe)
@@ -442,6 +442,9 @@ async def initialize():
     DENGJEN_GRPC_SERVICE = DengjenGrpcStub(CHANNEL)
 
 
+initialize = aio.asyncio_coroutine_to_concurrent_future(_ensure_engine)
+
+
 def close_channel():
     """Close the aio channel on the loop that owns it.
 
@@ -473,6 +476,7 @@ def close_channel():
 def terminate():
     global GRPC_SERVER_PROCESS, DENGJEN_GRPC_SERVER_PORT, SERVER_LOG_HANDLE
     DENGJEN_GRPC_SERVER_PORT = None
+    LOADED_VOICES.clear()
     try:
         # Isolated from the process-kill below: a failure here must not skip
         # it and leave the helper running with its state already cleared --
@@ -598,8 +602,7 @@ def _to_synth_options(settings):
     )
 
 
-@aio.asyncio_coroutine_to_concurrent_future
-async def set_synth_options(
+def _settings_request(
     voice_id,
     speaker=None,
     length_scale=None,
@@ -607,13 +610,84 @@ async def set_synth_options(
     noise_w=None,
     parameters=None,
 ):
-    req = msgs.VoiceSynthesisSettings(
+    return msgs.VoiceSynthesisSettings(
         voice_key=voice_id,
         synthesis_options=_synthesis_settings(
             speaker, length_scale, noise_scale, noise_w, parameters
         ),
     )
+
+
+@aio.asyncio_coroutine_to_concurrent_future
+async def set_synth_options(voice_id, **options):
+    req = _settings_request(voice_id, **options)
     return await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(req)
+
+
+def _remember_voice(voice_key, config_path):
+    LOADED_VOICES[voice_key] = {"path": config_path, "options": {}}
+
+
+def _remember_options(voice_key, options):
+    voice = LOADED_VOICES.get(voice_key)
+    if voice is not None:
+        voice["options"].update({k: v for k, v in options.items() if v is not None})
+
+
+def _engine_exited():
+    try:
+        return (
+            GRPC_SERVER_PROCESS is not None and GRPC_SERVER_PROCESS.poll() is not None
+        )
+    except OSError:
+        return False
+
+
+async def _replay_voice(voice_key, voice):
+    info = await DENGJEN_GRPC_SERVICE.LoadVoice(
+        msgs.VoiceConfigLocation(path=voice["path"])
+    )
+    if info.voice_key != voice_key:
+        raise RuntimeError(f"voice {voice_key} came back as {info.voice_key}")
+    if voice["options"]:
+        request = _settings_request(voice_key, **voice["options"])
+        await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(request)
+
+
+async def _replay_voices(voice_id):
+    """Reload each remembered voice; forget the ones that cannot be restored.
+
+    Returns the failure of ``voice_id`` itself, or None.
+    """
+    failure = None
+    for voice_key, voice in dict(LOADED_VOICES).items():
+        try:
+            await _replay_voice(voice_key, voice)
+        except Exception as exc:
+            log.warning(f"Could not restore voice {voice_key}: {exc}")
+            LOADED_VOICES.pop(voice_key, None)
+            if voice_key == voice_id:
+                failure = exc
+    return failure
+
+
+async def _recover(voice_id):
+    await _ensure_engine()
+    return await _replay_voices(voice_id)
+
+
+async def _restart_engine(cause, voice_id):
+    """Relaunch the helper and reload the remembered voices onto it.
+
+    Shielded so that cancelling the utterance cannot leave voices unloaded on
+    the new helper.
+    """
+    try:
+        failure = await asyncio.shield(_recover(voice_id))
+    except Exception as exc:
+        failure = exc
+    if failure is not None:
+        raise SynthesisError(_with_espeak_hint(str(failure))) from cause
 
 
 async def speak(
@@ -697,6 +771,7 @@ class DengjenGrpcBackend:
             info = load_voice(config_path).result(timeout=CALL_TIMEOUT)
         except Exception as exc:
             raise VoiceLoadError(str(exc)) from exc
+        _remember_voice(info.voice_key, config_path)
         return LoadedVoice(
             backend_voice_id=info.voice_key,
             supports_streaming_output=info.supports_streaming_output,
@@ -717,6 +792,7 @@ class DengjenGrpcBackend:
             set_synth_options(backend_voice_id, **kwargs).result(timeout=CALL_TIMEOUT)
         except Exception as exc:
             raise VoiceLoadError(str(exc)) from exc
+        _remember_options(backend_voice_id, kwargs)
 
     async def synthesize(
         self,
@@ -728,16 +804,24 @@ class DengjenGrpcBackend:
         sentence_silence_ms,
         streaming,
     ):
-        try:
-            async for ret in speak(
-                voice_id=backend_voice_id,
-                text=text,
-                rate=rate,
-                volume=volume,
-                pitch=pitch,
-                appended_silence_ms=sentence_silence_ms,
-                streaming=streaming,
-            ):
-                yield ret.audio_bytes
-        except Exception as exc:
-            raise SynthesisError(_with_espeak_hint(str(exc))) from exc
+        request = {
+            "voice_id": backend_voice_id,
+            "text": text,
+            "rate": rate,
+            "volume": volume,
+            "pitch": pitch,
+            "appended_silence_ms": sentence_silence_ms,
+            "streaming": streaming,
+        }
+        delivered = restarted = False
+        while True:
+            try:
+                async for ret in speak(**request):
+                    delivered = True
+                    yield ret.audio_bytes
+                return
+            except Exception as exc:
+                if delivered or restarted or not _engine_exited():
+                    raise SynthesisError(_with_espeak_hint(str(exc))) from exc
+                restarted = True
+                await _restart_engine(exc, backend_voice_id)
