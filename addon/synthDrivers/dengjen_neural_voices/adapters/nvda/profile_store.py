@@ -152,6 +152,7 @@ class NvdaProfileStore:
     def read(self, app: str) -> Mapping[str, Any]:
         section = _profiles_section()
         if _is_unsaved(section, app):
+            # Reading an unsaved app would cache its empty section; the spec waits for read_all or write.
             self._awaiting_spec.add(app)
             return {}
         _ensure_spec(section, app)

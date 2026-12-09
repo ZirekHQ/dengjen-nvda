@@ -16,7 +16,7 @@ class ProfileStore(Protocol):
     def read_all(
         self, include: Callable[[str], bool]
     ) -> Iterable[tuple[str, Mapping[str, Any]]]:
-        """Return the stored settings of every app whose name `include` accepts."""
+        """Yield (app name, settings) for every app whose name `include` accepts."""
 
     def write(self, app: str, settings: Mapping[str, Any]) -> None:
         """Store the given settings; a None value removes that setting."""

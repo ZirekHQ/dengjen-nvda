@@ -12,7 +12,7 @@ _SAMPLE_WIDTH = 2
 _TARGET_RMS = 0.20
 _SILENCE_RMS = 0.01
 _MAX_GAIN = 4.0
-# Separate constants: their sum is not exactly 1.0 in floating point.
+# Tuned as two weights, not derived as 1 - x.
 _KEPT_GAIN_WEIGHT = 0.85
 _TARGET_GAIN_WEIGHT = 0.15
 _PEAK_LIMIT = int(0.95 * _INT16_MAX)

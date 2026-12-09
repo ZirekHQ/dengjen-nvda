@@ -47,7 +47,7 @@ def test_install_is_two_phase_and_completes_on_restart(nvda, addon_bundle):
 
 
 def test_the_no_voice_modal_appears_and_no_declines_it(nvda, addon_under_test):
-    """VoicePrompts shows a real, blocking wx.MessageDialog 3s after startup
+    """VoicePrompts shows a real wx.MessageDialog through gui.runScriptModalDialog 3s after startup
     when no voice is installed. tests_gui/test_global_plugin.py cannot prove
     this: it replaces gui.runScriptModalDialog rather than risk a real
     ShowModal hanging the test run."""

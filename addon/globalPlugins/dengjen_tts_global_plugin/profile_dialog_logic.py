@@ -56,7 +56,7 @@ def _is_voice_folder(folder: Path) -> bool:
 
 
 def installed_voice_ids(directories: Iterable[str]) -> list[str]:
-    """Return the sorted ids of the voices the synth driver would list.
+    """Return sorted standard voice ids (`+RT` removed) for folders the synth driver loads.
 
     Never writes to a voice folder.
     """
