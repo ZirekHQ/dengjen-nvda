@@ -314,6 +314,51 @@ class TestApprovedProfileDialogChanges:
         finally:
             dlg.Destroy()
 
+    def _edit_as(self, dlg, monkeypatch, typed):
+        def fake_run_script_modal(child_dlg, callback=None):
+            child_dlg.exe_ctrl.SetValue(typed)
+            child_dlg._on_ok(MagicMock())
+            callback(wx.ID_OK)
+
+        monkeypatch.setattr(gui, "runScriptModalDialog", fake_run_script_modal)
+        dlg.list_ctrl.Select(0)
+        dlg._on_edit(wx.CommandEvent())
+
+    def test_failed_rename_write_keeps_the_original_profile(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+
+        def refuse(exe, **kwargs):
+            raise RuntimeError("write refused")
+
+        monkeypatch.setattr(app_profile_manager, "set_profile", refuse)
+        dlg = DengjenAppProfileDialog()
+        try:
+            with pytest.raises(RuntimeError):
+                self._edit_as(dlg, monkeypatch, "waterfox")
+            assert clean_app_profiles == {"firefox": {"rate": 40}}
+        finally:
+            dlg.Destroy()
+
+    def test_case_only_rename_keeps_the_profile(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+
+        def set_lowercased(exe, **kwargs):
+            clean_app_profiles[exe.lower()] = dict(kwargs)
+
+        monkeypatch.setattr(app_profile_manager, "set_profile", set_lowercased)
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._edit_as(dlg, monkeypatch, "FireFox")
+            assert list(clean_app_profiles) == ["firefox"]
+        finally:
+            dlg.Destroy()
+
     def test_saved_voice_missing_from_the_list_stays_listed_marked_and_selected(
         self, nvda_gui, monkeypatch
     ):

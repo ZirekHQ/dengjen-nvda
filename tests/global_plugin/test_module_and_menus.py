@@ -49,7 +49,8 @@ def test_secure_mode_exposes_the_inert_base_plugin(load_env):
     env = load_env(secure=True)
     assert env.module.GlobalPlugin is sys.modules["globalPluginHandler"].GlobalPlugin
     env.plugin()
-    assert env.tray.items == [] and env.preferences.items == []
+    assert env.tray.items == []
+    assert env.preferences.items == []
     assert env.core_action.handlers() == []
 
 
@@ -160,7 +161,8 @@ def test_terminate_removes_every_menu_entry_and_the_startup_hook(env):
     manager, feedback = env.tray.items
     [profiles] = env.preferences.items
     plugin.terminate()
-    assert env.tray.items == [] and env.preferences.items == []
+    assert env.tray.items == []
+    assert env.preferences.items == []
     assert sorted(env.tray.destroyed, key=id) == sorted([manager, feedback], key=id)
     assert env.preferences.destroyed == [profiles]
     env.start_nvda()
@@ -182,7 +184,8 @@ def test_terminate_stops_a_pending_voice_check(env):
     env.start_nvda()
     plugin.terminate()
     [timer] = env.timers
-    assert timer.stop_calls == 1 and not timer.IsRunning()
+    assert timer.stop_calls == 1
+    assert not timer.IsRunning()
 
 
 def test_terminate_does_not_stop_a_finished_timer(env):

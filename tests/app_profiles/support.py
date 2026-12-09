@@ -351,8 +351,10 @@ class RecordingLog:
 class Synth:
     """Records every successful attribute set, in order."""
 
-    def __init__(self, voice="old-voice", failing=None):
+    def __init__(self, voice="old-voice", failing=None, available=None):
         self.__dict__.update(voice=voice, sets=[], failing=failing or {})
+        if available is not None:
+            self.__dict__["availableVoices"] = available
 
     def __setattr__(self, name, value):
         if name in self.failing:

@@ -231,10 +231,12 @@ class DengjenAppProfileDialog(SimpleDialog):
         old_name: str | None,
         old_profile: Mapping[str, Any],
     ) -> None:
-        if old_name is not None and name != old_name:
-            app_profile_manager.delete_profile(old_name)
+        renamed = old_name is not None and name.lower() != old_name.lower()
+        if renamed:
             settings = {**settings_to_carry_over(old_profile), **settings}
         app_profile_manager.set_profile(name, **settings)
+        if renamed:
+            app_profile_manager.delete_profile(old_name)
         self._refresh_list()
 
     def _on_add(self, event: wx.CommandEvent) -> None:

@@ -119,6 +119,18 @@ def test_empty_profile_returns_false(manager, nvda, empty):
     assert nvda.log.calls == []
 
 
+def test_a_voice_the_synth_does_not_list_is_skipped_and_numbers_still_apply(manager):
+    synth = Synth(available={"other-voice": object()})
+    assert manager.apply_profile_dict(FULL, synth) is True
+    assert synth.sets == FULL_SETS[1:]
+
+
+def test_a_voice_the_synth_lists_is_applied(manager):
+    synth = Synth(available={"new-voice": object()})
+    assert manager.apply_profile_dict(FULL, synth) is True
+    assert synth.sets == FULL_SETS
+
+
 def test_unknown_keys_only_returns_true_and_sets_nothing(manager):
     synth = Synth()
     assert manager.apply_profile_dict({"inflection": 10}, synth) is True
@@ -142,13 +154,11 @@ def test_error_partway_keeps_earlier_changes_and_returns_false(
 
 @pytest.mark.parametrize("error", [ValueError("no"), TypeError("no")])
 @pytest.mark.parametrize("field", NUMBERS)
-def test_synth_value_error_on_a_number_counts_as_bad_number(
-    manager, nvda, field, error
-):
+def test_synth_value_error_on_a_number_returns_false(manager, nvda, field, error):
     synth = Synth(failing={field: error})
-    assert manager.apply_profile_dict(FULL, synth) is True
-    assert synth.sets == [s for s in FULL_SETS if s[0] != field]
-    assert nvda.log.calls == [invalid_number_log(field, FULL[field])]
+    assert manager.apply_profile_dict(FULL, synth) is False
+    assert nvda.log.calls == [("exception", (APPLY_FAILED,), {})]
+    assert nvda.log.active_errors == [error]
 
 
 def test_synth_value_error_on_voice_returns_false(manager):

@@ -197,12 +197,12 @@ def test_listing_first_leaves_values_as_stored(manager, nvda):
     assert manager.get_profile("a.exe") == {"rate": "60"}
 
 
-def test_set_after_listing_first_skips_validation(manager, nvda):
+def test_set_after_listing_first_persists_a_valid_number(manager, nvda):
     nvda.seed({"a.exe": {"rate": "60"}})
     manager.list_profiles()
-    manager.set_profile("a.exe", rate=150)
-    assert manager.get_profile("a.exe") == {"rate": 150}
-    assert nvda.stored() == {"a.exe": {"rate": 150}}
+    manager.set_profile("a.exe", rate=70)
+    assert manager.get_profile("a.exe") == {"rate": 70}
+    assert nvda.stored() == {"a.exe": {"rate": 70}}
 
 
 @pytest.mark.parametrize(

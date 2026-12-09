@@ -131,8 +131,10 @@ def test_addon_listing_error_propagates_unlogged(vm, nvda):
         raise error
         yield
 
+    directory = str(nvda.config)
+    listing = addons()
     with pytest.raises(OSError) as raised:
-        vm.migrate_voices_directory(str(nvda.config), addons=addons())
+        vm.migrate_voices_directory(directory, addons=listing)
 
     assert raised.value is error
     assert tree(nvda.config) == before

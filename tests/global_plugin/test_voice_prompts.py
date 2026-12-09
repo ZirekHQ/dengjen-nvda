@@ -33,7 +33,8 @@ def test_check_runs_3000_ms_after_nvda_startup(started):
     started.start_nvda()
     [timer] = started.timers
     assert timer.milliseconds == 3000
-    assert started.loads == [] and started.modals == []
+    assert started.loads == []
+    assert started.modals == []
 
 
 def test_installed_voices_are_listed_through_a_grpc_backend(started):
@@ -62,7 +63,8 @@ def test_check_is_skipped_once_the_manager_was_opened(started, before_startup):
         started.start_nvda()
         started.tray.choose(started.tray.items[0])
     started.timers[0].fire()
-    assert started.loads == [] and len(started.modals) == 1
+    assert started.loads == []
+    assert len(started.modals) == 1
 
 
 def test_a_manager_that_failed_to_open_does_not_skip_the_check(started):
@@ -114,7 +116,8 @@ def test_no_installs_from_a_local_file(started):
 def test_not_now_does_nothing(started, retval):
     started.run_voice_check()
     started.answer(getattr(wx(), retval))
-    assert started.managers == [] and started.local_installs == []
+    assert started.managers == []
+    assert started.local_installs == []
     assert len(started.modals) == 1
     assert started.config == {}
 
@@ -140,9 +143,11 @@ def test_local_install_leaves_other_synths_alone(started):
 
 def test_catalog_is_read_off_thread_then_handled_on_the_ui_thread(offering):
     offering.run_voice_check()
-    assert len(offering.executor.queued) == 1 and offering.modals == []
+    assert len(offering.executor.queued) == 1
+    assert offering.modals == []
     offering.executor.run()
-    assert len(offering.pending) == 1 and offering.modals == []
+    assert len(offering.pending) == 1
+    assert offering.modals == []
     offering.run_pending()
     assert len(offering.modals) == 1
 
@@ -188,14 +193,16 @@ def test_dont_ask_again_stores_the_declined_family(offering):
         "fr": {"declined": True},
     }
     offering.offer_check()
-    assert len(offering.modals) == 1 and offering.managers == []
+    assert len(offering.modals) == 1
+    assert offering.managers == []
 
 
 @pytest.mark.parametrize("retval", ["ID_CANCEL", "ID_OK"])
 def test_not_now_asks_again_next_time(offering, retval):
     offering.offer_check()
     offering.answer(getattr(wx(), retval))
-    assert offering.config == {"language_offer": {}} and offering.managers == []
+    assert offering.config == {"language_offer": {}}
+    assert offering.managers == []
     offering.offer_check()
     assert len(offering.modals) == 2
 
@@ -226,5 +233,6 @@ def test_no_offer_without_a_gap_the_catalog_can_fill(offering, installed, catalo
 def test_catalog_failure_is_swallowed(offering):
     offering.catalog_error = OSError("catalog unreadable")
     offering.offer_check()
-    assert offering.modals == [] and offering.config == {}
+    assert offering.modals == []
+    assert offering.config == {}
     assert offering.log.messages("debug") == [OFFER_FAILED]

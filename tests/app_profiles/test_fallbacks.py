@@ -205,7 +205,8 @@ def test_only_named_edited_profiles_are_marked_dirty(plain):
         _profile(named, name="p1"),
     ]
     manager.delete_profile("a.exe")
-    assert unnamed == {} and named == {}
+    assert unnamed == {}
+    assert named == {}
     assert conf._dirtyProfiles == {"p1"}
 
 

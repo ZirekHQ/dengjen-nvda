@@ -27,4 +27,6 @@ def test_local_install_without_a_synth_skips_the_reload(env):
     env.answer(sys.modules["wx"].ID_NO)
     env.synth = None
     env.local_installs[0]("fr-voice")
-    assert len(env.modals) == 1 and env.managers == [] and env.spoken == []
+    assert len(env.modals) == 1
+    assert env.managers == []
+    assert env.spoken == []

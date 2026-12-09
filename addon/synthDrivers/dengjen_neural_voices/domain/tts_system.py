@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+from typing import ClassVar
 
 from languageHandler import normalizeLanguage
 
@@ -177,9 +178,9 @@ class DengjenVoice:
         default=None, init=False, repr=False, compare=False
     )
 
-    noise_scale = _ProsodyOption()
-    length_scale = _ProsodyOption()
-    noise_w = _ProsodyOption()
+    noise_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    length_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    noise_w: ClassVar[_ProsodyOption] = _ProsodyOption()
 
     @classmethod
     def from_path(cls, path: str | os.PathLike, backend: TTSBackend):
