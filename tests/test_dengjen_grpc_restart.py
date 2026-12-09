@@ -189,8 +189,9 @@ def test_failure_after_audio_was_delivered_is_not_retried(monkeypatch, relaunch)
         async for chunk in _stream():
             chunks.append(chunk)
 
+    session = run()
     with pytest.raises(SynthesisError, match="died mid-stream"):
-        asyncio.run(run())
+        asyncio.run(session)
     assert chunks == [b"a"]
     assert restarts == []
 
