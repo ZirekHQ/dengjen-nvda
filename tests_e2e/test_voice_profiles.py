@@ -3,13 +3,20 @@
 The profile store reads NVDA's private ConfigObj members (`isSet`, `_spec`,
 `_cache`). Only a real NVDA can show that they behave as the store assumes, so
 each test drives the manager the global plugin loaded, inside NVDA.
+
+The file name sorts after test_voice_manager.py on purpose: that file owns the
+first install of the add-on and expects it absent.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
+
+if sys.platform == "win32":
+    from nvda_testkit.namespaces.addons import AddonState
 
 ADDON_NAME = "dengjen_neural_voices"
 PROBE_APP = "dengjen_e2e_probe.exe"
@@ -47,8 +54,11 @@ def _restart_saving_config(nvda) -> None:
 
 
 @pytest.fixture
-def probe(nvda, addon_under_test):
+def probe(nvda, addon_bundle):
     """Starts each test with no saved probe profile and removes it afterwards."""
+    if nvda.addons.state(ADDON_NAME) is not AddonState.ENABLED:
+        nvda.addons.install(addon_bundle)
+        nvda.relaunch()
     assert nvda.eval(f"'{STORE_MODULE}' in __import__('sys').modules"), (
         "the global plugin did not load the profile store"
     )
