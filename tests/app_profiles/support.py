@@ -13,17 +13,18 @@ from io import StringIO
 
 def _import_real_configobj():
     """Import the real package; `tests.nvda_stubs` registers a stub under its name."""
-    stub = sys.modules.pop("configobj", None)
+    names = ("configobj", "configobj.validate")
+    stubs = {name: sys.modules.pop(name, None) for name in names}
     try:
         return (
             importlib.import_module("configobj"),
             importlib.import_module("configobj.validate"),
         )
     finally:
-        sys.modules.pop("configobj.validate", None)
-        sys.modules.pop("configobj", None)
-        if stub is not None:
-            sys.modules["configobj"] = stub
+        for name in names:
+            sys.modules.pop(name, None)
+            if stubs[name] is not None:
+                sys.modules[name] = stubs[name]
 
 
 REAL_CONFIGOBJ, REAL_VALIDATE = _import_real_configobj()
@@ -32,6 +33,13 @@ Validator = REAL_VALIDATE.Validator
 VdtTypeError = REAL_VALIDATE.VdtTypeError
 VdtValueTooBigError = REAL_VALIDATE.VdtValueTooBigError
 VdtValueTooSmallError = REAL_VALIDATE.VdtValueTooSmallError
+
+
+def _copied(value):
+    if isinstance(value, FakeAggregatedSection):
+        return value.dict()
+    return list(value) if isinstance(value, list) else value
+
 
 NVDA_SPEC = """
 [speech]
@@ -149,10 +157,7 @@ class FakeAggregatedSection:
         return dict(self.items())
 
     def dict(self):
-        return {
-            key: value.dict() if isinstance(value, FakeAggregatedSection) else value
-            for key, value in self.items()
-        }
+        return {key: _copied(value) for key, value in self.items()}
 
     def __setitem__(self, key, val):
         spec = self._spec.get(key) if self.spec else None

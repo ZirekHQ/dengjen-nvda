@@ -32,8 +32,11 @@ def _is_unavailable(voice: str, synth: Any) -> bool:
 
 def _apply_names(profile: Mapping[str, Any], synth: Any) -> None:
     voice = profile.get("voice")
-    if voice and synth.voice != voice and not _is_unavailable(voice, synth):
-        synth.voice = voice
+    if voice and synth.voice != voice:
+        if _is_unavailable(voice, synth):
+            log.debug(f"Dengjen: app profile voice {voice!r} is not installed")
+        else:
+            synth.voice = voice
     for setting in ("variant", "speaker"):
         if value := profile.get(setting):
             setattr(synth, setting, value)

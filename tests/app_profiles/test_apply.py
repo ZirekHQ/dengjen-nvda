@@ -125,6 +125,14 @@ def test_a_voice_the_synth_does_not_list_is_skipped_and_numbers_still_apply(mana
     assert synth.sets == FULL_SETS[1:]
 
 
+def test_a_skipped_voice_is_logged_at_debug(manager, nvda):
+    synth = Synth(available={"other-voice": object()})
+    manager.apply_profile_dict(FULL, synth)
+    assert nvda.log.calls == [
+        ("debug", ("Dengjen: app profile voice 'new-voice' is not installed",), {})
+    ]
+
+
 def test_a_voice_the_synth_lists_is_applied(manager):
     synth = Synth(available={"new-voice": object()})
     assert manager.apply_profile_dict(FULL, synth) is True
