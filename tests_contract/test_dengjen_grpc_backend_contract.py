@@ -38,6 +38,7 @@ sys.modules.setdefault(
     types.SimpleNamespace(
         log=types.SimpleNamespace(
             info=lambda *a, **k: None,
+            warning=lambda *a, **k: None,
             error=lambda *a, **k: None,
             debug=lambda *a, **k: None,
             exception=lambda *a, **k: None,
@@ -68,6 +69,7 @@ sys.modules.setdefault("dengjen_neural_voices", _dengjen_pkg)
 from dengjen_neural_voices import aio
 from dengjen_neural_voices.adapters import dengjen_grpc
 from dengjen_neural_voices.adapters.dengjen_grpc import DengjenGrpcBackend
+from dengjen_neural_voices.ports.tts_backend import SynthesisError, VoiceLoadError
 
 VOICE_KEY = "vi_VN-vivos-x_low"
 VOICE_FILES_BASE_URL = (
@@ -206,3 +208,60 @@ def test_an_utterance_after_the_helper_was_killed_restarts_it_and_still_speaks(
         assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
     finally:
         own_backend.shutdown()
+
+
+@pytest.fixture
+def own_backend():
+    fresh = DengjenGrpcBackend()
+    fresh.initialize()
+    yield fresh
+    fresh.shutdown()
+
+
+@pytest.fixture
+def engine_exe_missing():
+    exe = os.path.join(dengjen_grpc.BIN_DIRECTORY, "dengjen-tts-grpc.exe")
+    hidden = f"{exe}.off"
+
+    def hide():
+        os.replace(exe, hidden)
+
+    yield hide
+    if os.path.exists(hidden):
+        os.replace(hidden, exe)
+
+
+def _kill_helper():
+    dead = dengjen_grpc.GRPC_SERVER_PROCESS
+    dead.kill()
+    dead.wait(timeout=10)
+    return dead
+
+
+def test_rule049_check_version_after_the_helper_was_killed_restarts_it(own_backend):
+    dead = _kill_helper()
+
+    assert own_backend.check_version().strip()
+    assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
+
+
+def test_rule049_load_voice_after_the_helper_was_killed_fails_cleanly_and_speech_recovers(
+    own_backend, downloaded_voice
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    _kill_helper()
+
+    with pytest.raises(VoiceLoadError):
+        own_backend.load_voice(downloaded_voice)
+    assert _speak_once(own_backend, voice_id)
+
+
+def test_rule049_a_restart_that_fails_reaches_the_caller_as_a_synthesis_error(
+    own_backend, downloaded_voice, engine_exe_missing
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    _kill_helper()
+    engine_exe_missing()
+
+    with pytest.raises(SynthesisError):
+        _speak_once(own_backend, voice_id)
