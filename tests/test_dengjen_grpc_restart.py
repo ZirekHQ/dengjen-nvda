@@ -422,6 +422,71 @@ def test_rule049_overlapping_restarts_share_one_relaunch(monkeypatch):
     assert service.loads == ["/a"]
 
 
+def test_rule049_a_cancelled_voice_switch_does_not_cancel_the_shared_relaunch(
+    monkeypatch,
+):
+    service = _Service()
+
+    async def fake_ensure_engine():
+        await asyncio.sleep(0)
+        monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", service)
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
+    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", None)
+    dengjen_grpc._remember_voice("/A", "/a")
+
+    async def run():
+        voice_switch = asyncio.ensure_future(dengjen_grpc._recover(None))
+        speech = asyncio.ensure_future(dengjen_grpc._recover("/A"))
+        await asyncio.sleep(0)
+        voice_switch.cancel()
+        return await speech
+
+    assert asyncio.run(run()) is None
+    assert service.loads == ["/a"]
+
+
+def test_rule049_terminate_tears_down_when_the_relaunch_loop_closed(monkeypatch):
+    torn_down = []
+    gone = asyncio.new_event_loop()
+    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", gone.create_future())
+    gone.close()
+    monkeypatch.setattr(
+        dengjen_grpc, "close_channel", lambda: torn_down.append("channel")
+    )
+    monkeypatch.setattr(dengjen_grpc.aio, "terminate", lambda: torn_down.append("loop"))
+
+    dengjen_grpc.terminate()
+
+    assert torn_down == ["channel", "loop"]
+    assert dengjen_grpc.RELAUNCH_TASK is None
+
+
+def test_rule049_terminate_cancels_a_running_relaunch(monkeypatch):
+    started = []
+
+    async def fake_ensure_engine():
+        started.append(None)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
+    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", None)
+    monkeypatch.setattr(dengjen_grpc, "close_channel", lambda: None)
+    monkeypatch.setattr(dengjen_grpc.aio, "terminate", lambda: None)
+
+    async def run():
+        task = dengjen_grpc._relaunch_task()
+        await asyncio.sleep(0)
+        dengjen_grpc.terminate()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return task.cancelled()
+
+    assert asyncio.run(run()) is True
+    assert started == [None]
+    assert dengjen_grpc.RELAUNCH_TASK is None
+
+
 def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(monkeypatch):
     monkeypatch.setattr(
         dengjen_grpc,

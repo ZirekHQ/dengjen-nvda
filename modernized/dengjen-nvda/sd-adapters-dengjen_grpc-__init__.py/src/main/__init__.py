@@ -557,6 +557,7 @@ def terminate():
     _STATE.closing = True
     _STATE.port = None
     try:
+        _cancel_relaunch()
         _teardown_transport()
         _stop_process()
     finally:
@@ -731,6 +732,16 @@ def _relaunch_task():
     if task is None or task.done() or task.get_loop() is not loop:
         task = _STATE.relaunch = loop.create_task(_relaunch())
     return task
+
+
+def _cancel_relaunch():
+    task, _STATE.relaunch = _STATE.relaunch, None
+    if task is None or task.done():
+        return
+    try:
+        task.get_loop().call_soon_threadsafe(task.cancel)
+    except RuntimeError:
+        log.debug("The relaunch loop closed before the relaunch was cancelled")
 
 
 async def _recover(voice_id):

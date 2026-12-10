@@ -151,6 +151,43 @@ def test_rule049_target_overlapping_restarts_share_one_relaunch(vm, ready, world
 
 
 @target_only
+def test_rule049_target_terminate_cancels_a_running_relaunch_when_the_loop_survives(
+    vm, ready, world, monkeypatch
+):
+    async def stuck():
+        await asyncio.Event().wait()
+
+    def loop_survives():
+        raise RuntimeError("loop did not stop")
+
+    monkeypatch.setattr(vm, "_ensure_engine", stuck)
+    monkeypatch.setattr(vm.aio, "terminate", loop_survives)
+
+    async def start():
+        return vm._relaunch_task()
+
+    loop = world.engine_loop
+    task = asyncio.run_coroutine_threadsafe(start(), loop).result(timeout=5)
+    vm.terminate()
+    asyncio.run_coroutine_threadsafe(asyncio.sleep(0.01), loop).result(timeout=5)
+    assert task.cancelled()
+    assert vm._STATE.relaunch is None
+
+
+@target_only
+def test_rule049_target_terminate_stops_the_engine_when_the_relaunch_loop_closed(
+    vm, ready, world
+):
+    gone = asyncio.new_event_loop()
+    vm._STATE.relaunch = gone.create_future()
+    gone.close()
+    engine = world.popen.instances[-1]
+    vm.terminate()
+    assert engine.terminated
+    assert vm._STATE.relaunch is None
+
+
+@target_only
 def test_rule049_target_a_cancelled_caller_does_not_cancel_the_shared_relaunch(
     vm, ready, world
 ):

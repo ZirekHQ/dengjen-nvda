@@ -483,6 +483,7 @@ def terminate():
         # it and leave the helper running with its state already cleared --
         # the exact abandoned-helper condition this module reaps for.
         try:
+            _cancel_relaunch()
             close_channel()
             aio.terminate()
         except Exception:
@@ -689,20 +690,29 @@ async def _recover(voice_id):
     """Join the running relaunch, or start one.
 
     A second relaunch started while one runs would reap the first one's helper.
+    Shielded so that one cancelled caller cannot cancel the relaunch the others
+    share or leave voices unloaded on the new helper.
     Returns the failure of ``voice_id`` itself, or None.
     """
-    failures = await _relaunch_task()
+    failures = await asyncio.shield(_relaunch_task())
     return failures.get(voice_id)
 
 
-async def _restart_engine(cause, voice_id):
-    """Relaunch the helper and reload the remembered voices onto it.
-
-    Shielded so that cancelling the utterance cannot leave voices unloaded on
-    the new helper.
-    """
+def _cancel_relaunch():
+    global RELAUNCH_TASK
+    task, RELAUNCH_TASK = RELAUNCH_TASK, None
+    if task is None or task.done():
+        return
     try:
-        failure = await asyncio.shield(_recover(voice_id))
+        task.get_loop().call_soon_threadsafe(task.cancel)
+    except RuntimeError:
+        log.debug("The relaunch loop closed before the relaunch was cancelled")
+
+
+async def _restart_engine(cause, voice_id):
+    """Relaunch the helper and reload the remembered voices onto it."""
+    try:
+        failure = await _recover(voice_id)
     except Exception as exc:
         failure = exc
     if failure is not None:
