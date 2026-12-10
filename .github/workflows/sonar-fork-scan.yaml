@@ -28,7 +28,7 @@ jobs:
       pull-requests: read
       actions: read
       statuses: write
-    uses: ZirekHQ/.github/.github/workflows/sonar-fork-scan.yaml@47492917ab2d4cf5d27028eab85bd724d5dd4187 # v1.4.0
+    uses: ZirekHQ/.github/.github/workflows/sonar-fork-scan.yaml@9bda4e01378177695b72574c53a9e6f166438f13 # v1.4.1
     with:
       project-key: ZirekHQ_dengjen-nvda
       reports: coverage.xml
