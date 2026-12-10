@@ -275,3 +275,39 @@ def test_rule049_a_restart_that_fails_reaches_the_caller_as_a_synthesis_error(
 
     with pytest.raises(SynthesisError):
         _speak_once(own_backend, voice_id)
+
+
+def _count_relaunches(monkeypatch):
+    relaunches = []
+    real_ensure_engine = dengjen_grpc._ensure_engine
+
+    async def counted():
+        relaunches.append(None)
+        await real_ensure_engine()
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", counted)
+    return relaunches
+
+
+def _kill_helper_after_recovery(monkeypatch):
+    real_recover = dengjen_grpc._recover
+
+    async def recover_then_die(voice_id):
+        failure = await real_recover(voice_id)
+        _kill_helper()
+        return failure
+
+    monkeypatch.setattr(dengjen_grpc, "_recover", recover_then_die)
+
+
+def test_rule049_a_helper_that_dies_again_after_its_restart_fails_the_utterance(
+    own_backend, downloaded_voice, monkeypatch
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    relaunches = _count_relaunches(monkeypatch)
+    _kill_helper_after_recovery(monkeypatch)
+    _kill_helper()
+
+    with pytest.raises(SynthesisError):
+        _speak_once(own_backend, voice_id)
+    assert len(relaunches) == 1
