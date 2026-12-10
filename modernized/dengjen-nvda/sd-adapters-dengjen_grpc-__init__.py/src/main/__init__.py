@@ -88,6 +88,7 @@ class _EngineState:
     service: object | None = None
     closing: bool = False
     voices: dict = field(default_factory=dict)
+    relaunch: asyncio.Task | None = None
 
     def close_log(self):
         handle, self.log_handle = self.log_handle, None
@@ -707,18 +708,41 @@ async def _replay_voice(key, voice):
         await service.SetSynthesisOptions(_settings_request(key, **voice.options))
 
 
-async def _replay_voices(voice_id):
-    failure = None
+async def _replay_voices():
+    failures = {}
     for key, voice in dict(_STATE.voices).items():
         try:
             await _replay_voice(key, voice)
         except Exception as exc:
             log.warning(f"Could not restore voice {key}: {exc}")
             _STATE.voices.pop(key, None)
-            if key == voice_id:
-                failure = exc
-    if failure is not None:
-        raise failure
+            failures[key] = exc
+    return failures
+
+
+async def _relaunch():
+    await _ensure_engine()
+    return await _replay_voices()
+
+
+def _relaunch_task():
+    loop = asyncio.get_running_loop()
+    task = _STATE.relaunch
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = _STATE.relaunch = loop.create_task(_relaunch())
+    return task
+
+
+async def _recover(voice_id):
+    """Join the running relaunch or start one, then raise the replay failure of ``voice_id``.
+
+    A second relaunch started while one runs would reap the first one's helper.
+    """
+    if _STATE.closing:
+        raise RuntimeError("the add-on is shutting down")
+    failures = await asyncio.shield(_relaunch_task())
+    if voice_id in failures:
+        raise failures[voice_id]
 
 
 def _remember_voice(key, config_path):
@@ -733,12 +757,26 @@ def _remember_options(key, options):
 
 async def _restart_engine(cause, voice_id):
     try:
-        if _STATE.closing:
-            raise RuntimeError("the add-on is shutting down")
-        await _ensure_engine()
-        await _replay_voices(voice_id)
+        await _recover(voice_id)
     except Exception as exc:
         raise SynthesisError(_with_espeak_hint(str(exc))) from cause
+
+
+@aio.asyncio_coroutine_to_concurrent_future
+async def restart_engine():
+    await _recover(None)
+
+
+def _load_voice_restarting_once(config_path):
+    try:
+        return load_voice(config_path).result(timeout=CALL_TIMEOUT)
+    except Exception:
+        if not _engine_exited():
+            raise
+        log.warning("Dengjen GRPC server exited; restarting it to load the voice.")
+    replay_wait = CALL_TIMEOUT * len(_STATE.voices)
+    restart_engine().result(timeout=STARTUP_TIMEOUT + replay_wait)
+    return load_voice(config_path).result(timeout=CALL_TIMEOUT)
 
 
 # --- TTSBackend adapter (RULE-048, 049) ----------------------------------------
@@ -778,7 +816,10 @@ class DengjenGrpcBackend:
             raise BackendUnavailableError(str(exc)) from exc
 
     def load_voice(self, config_path):
-        info = _result(lambda: load_voice(config_path), VoiceLoadError, CALL_TIMEOUT)
+        try:
+            info = _load_voice_restarting_once(config_path)
+        except Exception as exc:
+            raise VoiceLoadError(str(exc)) from exc
         _remember_voice(info.voice_key, config_path)
         return LoadedVoice(
             backend_voice_id=info.voice_key,
