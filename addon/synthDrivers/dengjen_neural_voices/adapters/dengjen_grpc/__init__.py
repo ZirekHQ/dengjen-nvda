@@ -91,6 +91,7 @@ CHANNEL_PORT = None
 CHANNEL_AUTH_TOKEN = None
 DENGJEN_GRPC_SERVICE = None
 LOADED_VOICES = {}
+RELAUNCH_TASK = None
 SERVER_CHECK_TIMEOUT = 15
 
 
@@ -654,26 +655,44 @@ async def _replay_voice(voice_key, voice):
         await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(request)
 
 
-async def _replay_voices(voice_id):
+async def _replay_voices():
     """Reload each remembered voice; forget the ones that cannot be restored.
 
-    Returns the failure of ``voice_id`` itself, or None.
+    Returns the failure of each voice that could not be restored, by key.
     """
-    failure = None
+    failures = {}
     for voice_key, voice in dict(LOADED_VOICES).items():
         try:
             await _replay_voice(voice_key, voice)
         except Exception as exc:
             log.warning(f"Could not restore voice {voice_key}: {exc}")
             LOADED_VOICES.pop(voice_key, None)
-            if voice_key == voice_id:
-                failure = exc
-    return failure
+            failures[voice_key] = exc
+    return failures
+
+
+async def _relaunch():
+    await _ensure_engine()
+    return await _replay_voices()
+
+
+def _relaunch_task():
+    global RELAUNCH_TASK
+    loop = asyncio.get_running_loop()
+    task = RELAUNCH_TASK
+    if task is None or task.done() or task.get_loop() is not loop:
+        RELAUNCH_TASK = loop.create_task(_relaunch())
+    return RELAUNCH_TASK
 
 
 async def _recover(voice_id):
-    await _ensure_engine()
-    return await _replay_voices(voice_id)
+    """Join the running relaunch, or start one.
+
+    A second relaunch started while one runs would reap the first one's helper.
+    Returns the failure of ``voice_id`` itself, or None.
+    """
+    failures = await _relaunch_task()
+    return failures.get(voice_id)
 
 
 async def _restart_engine(cause, voice_id):
@@ -688,6 +707,22 @@ async def _restart_engine(cause, voice_id):
         failure = exc
     if failure is not None:
         raise SynthesisError(_with_espeak_hint(str(failure))) from cause
+
+
+@aio.asyncio_coroutine_to_concurrent_future
+async def restart_engine():
+    await _recover(None)
+
+
+def _load_voice_restarting_once(config_path):
+    try:
+        return load_voice(config_path).result(timeout=CALL_TIMEOUT)
+    except Exception:
+        if not _engine_exited():
+            raise
+        log.warning("Dengjen GRPC server exited; restarting it to load the voice.")
+    restart_engine().result(timeout=STARTUP_TIMEOUT + CALL_TIMEOUT * len(LOADED_VOICES))
+    return load_voice(config_path).result(timeout=CALL_TIMEOUT)
 
 
 async def speak(
@@ -768,7 +803,7 @@ class DengjenGrpcBackend:
 
     def load_voice(self, config_path):
         try:
-            info = load_voice(config_path).result(timeout=CALL_TIMEOUT)
+            info = _load_voice_restarting_once(config_path)
         except Exception as exc:
             raise VoiceLoadError(str(exc)) from exc
         _remember_voice(info.voice_key, config_path)

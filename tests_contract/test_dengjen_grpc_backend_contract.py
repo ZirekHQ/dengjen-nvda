@@ -245,15 +245,25 @@ def test_rule049_check_version_after_the_helper_was_killed_restarts_it(own_backe
     assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
 
 
-def test_rule049_load_voice_after_the_helper_was_killed_fails_cleanly_and_speech_recovers(
+def test_rule049_load_voice_after_the_helper_was_killed_restarts_it(
     own_backend, downloaded_voice
 ):
     voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
     _kill_helper()
 
-    with pytest.raises(VoiceLoadError):
-        own_backend.load_voice(downloaded_voice)
+    assert own_backend.load_voice(downloaded_voice).backend_voice_id == voice_id
     assert _speak_once(own_backend, voice_id)
+
+
+def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(
+    own_backend, downloaded_voice, engine_exe_missing
+):
+    own_backend.load_voice(downloaded_voice)
+    _kill_helper()
+    engine_exe_missing()
+
+    with pytest.raises(VoiceLoadError, match="Failed to start"):
+        own_backend.load_voice(downloaded_voice)
 
 
 def test_rule049_a_restart_that_fails_reaches_the_caller_as_a_synthesis_error(

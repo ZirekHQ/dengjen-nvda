@@ -10,7 +10,7 @@ from concurrent.futures import Future
 
 import pytest
 from dengjen_neural_voices.adapters import dengjen_grpc
-from dengjen_neural_voices.ports.tts_backend import SynthesisError
+from dengjen_neural_voices.ports.tts_backend import SynthesisError, VoiceLoadError
 
 backend = dengjen_grpc.DengjenGrpcBackend()
 
@@ -296,3 +296,140 @@ def test_cancelling_the_utterance_does_not_stop_the_voice_replay(monkeypatch):
 
     asyncio.run(run())
     assert service.loads == ["/a", "/b", "/c"]
+
+
+def _failed(exc):
+    f = Future()
+    f.set_exception(exc)
+    return f
+
+
+def _voice_info(key):
+    return types.SimpleNamespace(
+        voice_key=key,
+        supports_streaming_output=False,
+        audio=types.SimpleNamespace(sample_rate=22050),
+        speakers={},
+        synthesis_options=types.SimpleNamespace(
+            speaker=0, length_scale=1.0, noise_scale=0.6, noise_w=0.8, parameters={}
+        ),
+    )
+
+
+def _load_script(monkeypatch, *outcomes):
+    """Each outcome is an exception to fail with or a voice key to return."""
+    calls = []
+
+    def fake_load(path):
+        calls.append(path)
+        outcome = outcomes[len(calls) - 1]
+        if isinstance(outcome, Exception):
+            return _failed(outcome)
+        return _resolved(_voice_info(outcome))
+
+    monkeypatch.setattr(dengjen_grpc, "load_voice", fake_load)
+    return calls
+
+
+@pytest.fixture
+def restart_recorder(monkeypatch):
+    restarts = []
+
+    def fake_restart():
+        restarts.append(None)
+        return _resolved(None)
+
+    monkeypatch.setattr(dengjen_grpc, "restart_engine", fake_restart)
+    return restarts
+
+
+def test_rule049_load_voice_on_a_dead_helper_restarts_it_and_loads_the_voice(
+    monkeypatch, restart_recorder
+):
+    calls = _load_script(monkeypatch, RuntimeError("UNAVAILABLE"), "v")
+
+    assert backend.load_voice("/voices/v.json").backend_voice_id == "v"
+    assert len(restart_recorder) == 1
+    assert calls == ["/voices/v.json", "/voices/v.json"]
+    assert dengjen_grpc.LOADED_VOICES == {
+        "v": {"path": "/voices/v.json", "options": {}}
+    }
+
+
+def test_rule049_load_voice_on_a_live_helper_is_not_restarted(
+    monkeypatch, restart_recorder
+):
+    monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", _Process(exited=False))
+    _load_script(monkeypatch, RuntimeError("bad config"))
+
+    with pytest.raises(VoiceLoadError, match="bad config"):
+        backend.load_voice("/voices/v.json")
+    assert restart_recorder == []
+
+
+def test_rule049_load_voice_failing_after_the_restart_is_raised(
+    monkeypatch, restart_recorder
+):
+    calls = _load_script(monkeypatch, RuntimeError("one"), RuntimeError("two"))
+
+    with pytest.raises(VoiceLoadError, match="two"):
+        backend.load_voice("/voices/v.json")
+    assert len(restart_recorder) == 1
+    assert len(calls) == 2
+    assert dengjen_grpc.LOADED_VOICES == {}
+
+
+class _RecordingFuture:
+    def __init__(self):
+        self.timeouts = []
+
+    def result(self, timeout=None):
+        self.timeouts.append(timeout)
+
+
+def test_rule049_the_restart_wait_grows_with_the_voices_to_replay(monkeypatch):
+    future = _RecordingFuture()
+    monkeypatch.setattr(dengjen_grpc, "restart_engine", lambda: future)
+    dengjen_grpc._remember_voice("a", "/a")
+    dengjen_grpc._remember_voice("b", "/b")
+    _load_script(monkeypatch, RuntimeError("UNAVAILABLE"), "v")
+
+    backend.load_voice("/voices/v.json")
+    assert future.timeouts == [
+        dengjen_grpc.STARTUP_TIMEOUT + 2 * dengjen_grpc.CALL_TIMEOUT
+    ]
+
+
+def test_rule049_overlapping_restarts_share_one_relaunch(monkeypatch):
+    service = _Service()
+    starts = []
+
+    async def fake_ensure_engine():
+        starts.append(None)
+        await asyncio.sleep(0)
+        monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", service)
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
+    dengjen_grpc._remember_voice("/A", "/a")
+
+    async def run():
+        return await asyncio.gather(
+            dengjen_grpc._recover("/A"), dengjen_grpc._recover(None)
+        )
+
+    assert asyncio.run(run()) == [None, None]
+    assert len(starts) == 1
+    assert service.loads == ["/a"]
+
+
+def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(monkeypatch):
+    monkeypatch.setattr(
+        dengjen_grpc,
+        "restart_engine",
+        lambda: _failed(RuntimeError("Failed to start the Dengjen GRPC server")),
+    )
+    calls = _load_script(monkeypatch, RuntimeError("UNAVAILABLE"))
+
+    with pytest.raises(VoiceLoadError, match="Failed to start"):
+        backend.load_voice("/voices/v.json")
+    assert len(calls) == 1
