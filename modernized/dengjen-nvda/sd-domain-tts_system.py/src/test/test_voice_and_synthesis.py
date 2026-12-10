@@ -248,15 +248,16 @@ def test_prosody_is_none_and_ignored_for_untunable_models(name, make_voice, back
     assert (backend.get_calls, backend.set_calls, backend.load_calls) == ([], [], [])
 
 
-def test_rule035_prosody_access_does_not_load_the_voice(make_voice, backend):
+@pytest.mark.intended_change
+def test_rule035_prosody_access_loads_the_voice_first(make_voice, backend):
     voice = make_voice()
 
     assert voice.length_scale == 1.0
     voice.noise_scale = 0.2
 
-    assert backend.get_calls == [None]
-    assert backend.set_calls == [(None, {"noise_scale": 0.2})]
-    assert backend.load_calls == []
+    assert len(backend.load_calls) == 1
+    assert backend.get_calls == [voice.remote_id]
+    assert backend.set_calls == [(voice.remote_id, {"noise_scale": 0.2})]
 
 
 @pytest.mark.parametrize(

@@ -37,10 +37,22 @@ Target versions (brief, checked 2026-12-05, supported): Python 3.13; NVDA minimu
 - **Internal side effect of that change:** the lookup of an unsaved app adds no schema
   entry. The store remembers the name and adds the entry at the first listing or
   lookup that finds the app saved, so returned values match the old code. Fresh input
-  F16 records the schema keys and still differs on its first two lines. No person has
-  approved that difference.
+  F16 records the schema keys and still differs on its first two lines. The user
+  accepted that difference on 2026-12-09. The real-NVDA probe
+  `tests_e2e/test_app_profiles.py` passed (6 tests) with the same values.
 - The shared manager moved from the domain module to the NVDA adapter, so the domain
   imports no adapter.
+- **Approved change (2026-12-10):** the store logs each config error it hides (delete,
+  mark dirty, read the update section) at debug level with the traceback. The result
+  does not change.
+- **Shipped in #403, approved by the user (austek) on 2026-12-10:** applying a profile whose voice the
+  synth does not list skips the voice, and the numbers still apply. Since 2026-12-10
+  the skip logs at debug. A synth `ValueError` raised while setting a number is logged
+  with `exception` and applying returns False; the old code logged it at debug as a bad
+  number and went on. The pack copy now matches the shipped code.
+- Outside this module, approved on 2026-12-10: the global plugin's profile switcher
+  resets its baseline when NVDA loads another synth object, so it no longer restores
+  values from the previous synth.
 
 ## Kept on purpose (user decision, 2026-12-08)
 
@@ -65,6 +77,8 @@ All runs in the Windows 10 VM. NVDA's config is a fake modelled on the 2026.1 so
 - Equivalence cases executed: 10 old/new cases, 9 same, 1 different
   (`lookup-unsaved-app`, the approved change; accepted by the user on 2026-12-08).
 - New code: 183 tests passed. Old code: 180 passed; the 3 `intended_change` tests fail.
+- Re-run on 2026-12-10 (Linux, same fakes): new code 189 passed; old code 176 passed,
+  and the 13 `intended_change` tests fail.
 - The lookup-before-save test failed on the code before the fix and passed on the old
   code. The delete test passed on both.
 - Canary: upper clamp 100 → 99 → 10 tests failed.

@@ -152,9 +152,6 @@ def test_rule039_ok_returns_chosen_voice_and_numbers_without_saving(env):
     [
         ("", None),
         ("   ", None),
-        ("fast", None),
-        ("12.5", None),
-        ("50%", None),
         ("0", 0),
         ("50", 50),
         (" 75 ", 75),

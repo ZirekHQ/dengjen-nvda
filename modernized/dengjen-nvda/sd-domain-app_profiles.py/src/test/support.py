@@ -30,6 +30,12 @@ INIT_FAILED = "Dengjen: Failed to initialize app_profiles configspec"
 APPLY_FAILED = "Dengjen: failed to apply profile dict"
 
 
+def _copied(value):
+    if isinstance(value, FakeAggregatedSection):
+        return value.dict()
+    return list(value) if isinstance(value, list) else value
+
+
 class FakeAggregatedSection:
     def __init__(self, manager, path, spec, profiles):
         self.manager = manager
@@ -128,10 +134,7 @@ class FakeAggregatedSection:
         return dict(self.items())
 
     def dict(self):
-        return {
-            key: value.dict() if isinstance(value, FakeAggregatedSection) else value
-            for key, value in self.items()
-        }
+        return {key: _copied(value) for key, value in self.items()}
 
     def __setitem__(self, key, val):
         spec = self._spec.get(key) if self.spec else None
@@ -330,8 +333,10 @@ class RecordingLog:
 class Synth:
     """Records every successful attribute set, in order."""
 
-    def __init__(self, voice="old-voice", failing=None):
+    def __init__(self, voice="old-voice", failing=None, available=None):
         self.__dict__.update(voice=voice, sets=[], failing=failing or {})
+        if available is not None:
+            self.__dict__["availableVoices"] = available
 
     def __setattr__(self, name, value):
         if name in self.failing:

@@ -10,13 +10,14 @@ The old file ran here, on Linux with Python 3.13.15. NVDA, wx, the synth driver 
 and the sibling modules were faked. `language_offer_logic.py` and `apply_profile_dict`
 were the real ones. Only the two e2e tests below ran inside a real NVDA.
 
-- Module tests, new code: 86 passed. `equivalence cases executed: 86`.
-- Module tests, old code: 83 passed, 3 failed. The 3 are the intended changes.
-- Old and new traces: 27 cases, 25 same, 2 differ, 0 missing. Self-check passed. No masks.
-  The 2 differences are `reload-no-synth` and `focus-empty-baseline` (see deviations).
-  The user approved both on 2026-12-09 (`approvedDifference` in `cases.json`).
-- Canary: removed `not` in `AppProfileSwitcher._restore_baseline` → 5 tests failed
-  (81 passed). Line restored; 86 passed again.
+- Module tests, new code: 88 passed.
+- Module tests, old code: 82 passed, 6 failed. The 6 are the intended changes.
+- Old and new traces: 27 cases, 24 same, 3 differ, 0 missing. Self-check passed. No masks.
+  The 3 differences are `reload-no-synth`, `focus-empty-baseline` and
+  `focus-synth-changes` (see deviations). The user approved the first two on 2026-12-09
+  (`approvedDifference` in `cases.json`). The third follows the behavior the user approved
+  on 2026-12-10 and still needs its `approvedDifference`.
+- Canary: see the verification run of 2026-12-10 (`canary/gp-__init__.py/`).
 - Windows 10 VM, Python 3.13.7: module tests 86 passed. Repository `tests_gui/` with
   real wx: 98 passed, run on `origin/main` plus this module, the `app_profiles` rewrite
   and the profile dialog rewrite, with `src/test_gui/test_global_plugin.py` replacing the
@@ -52,6 +53,7 @@ Evidence: `analysis/dengjen-nvda/equivalence/gp-__init__.py/`.
 |---|---|
 | An empty baseline counts as restored. Old code called `apply_profile_dict({})`, which returns False, and then never applied another profile. | RULE-038, reviewed "wrong"; Q24. |
 | With no current synthesizer, the reload after a local install does nothing. Old code raised `AttributeError`. | RULE-040, reviewed "wrong"; Q26. |
+| A baseline belongs to the synthesizer it was read from. A new synthesizer object starts with an empty baseline and gets the focused application's profile at once. Old code restored the old synthesizer's values onto the new one. | RULE-038; approved by the user on 2026-12-10. |
 | `app_profile_manager` comes from `adapters/nvda/profile_store`. | The `app_profiles` rewrite moved it. This module must land with or after that one. |
 | One file became four: plugin, profile switcher, voice prompts, tray menu. | One reason to change per file. |
 | `DengjenConfig`, `install_voice_from_local_file`, `wx` and `languageHandler` are no longer package attributes; the plugin lost `itemHandle`, `profileItemHandle` and `feedbackMenuHandle`. | No production code uses them. |
@@ -60,7 +62,6 @@ Evidence: `analysis/dengjen-nvda/equivalence/gp-__init__.py/`.
 ## Kept as it was
 
 - A setting whose old value was `None` is not restored.
-- The baseline survives a synthesizer change and is applied at the next application change.
 - An exception during focus handling leaves the previous application as the last one.
 - Errors from listing voices or opening the voice manager are not caught.
 - Night mode announces the value read back from the synthesizer.

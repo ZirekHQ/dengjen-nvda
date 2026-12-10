@@ -99,13 +99,6 @@ def test_rule038_a_zero_setting_is_restored(focused):
     assert focused.synth.rate == 0
 
 
-def test_rule038_the_baseline_survives_a_synth_change(focused):
-    go(focused, "code.exe")
-    replacement = focused.use_synth(voice="cara", rate=5)
-    go(focused, "notepad.exe")
-    assert (replacement.voice, replacement.rate) == ("amy", 50)
-
-
 @pytest.mark.parametrize("name", [None, "espeak"])
 def test_rule038_without_a_dengjen_synth_nothing_is_recorded(focused, name):
     focused.synth = make_synth(name) if name else None

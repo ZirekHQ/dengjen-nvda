@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from support import voices
 
 
@@ -82,3 +83,14 @@ def test_rule039_valid_sidecar_is_listed_and_left_unchanged(env):
     before = (env.kokoro_dir / "af_heart/voice.json").read_bytes()
     assert voices(env.edit_dialog()) == ["", "af_heart"]
     assert (env.kokoro_dir / "af_heart/voice.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("voice_json", [None, "not json"])
+def test_rule039_fallback_lists_a_three_part_folder_and_writes_nothing(env, voice_json):
+    make(env.piper_dir, "en_US-amy+RT-low")
+    voice_file = env.piper_dir / "en_US-amy+RT-low/voice.json"
+    if voice_json is not None:
+        voice_file.write_text(voice_json, encoding="utf-8")
+    before = voice_file.read_bytes() if voice_json is not None else None
+    assert voices(env.edit_dialog()) == ["", "en_US-amy-low"]
+    assert (voice_file.read_bytes() if voice_file.exists() else None) == before

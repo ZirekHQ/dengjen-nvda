@@ -32,3 +32,33 @@ def test_rule040_local_install_without_a_synth_skips_the_reload(env):
     env.synth = None
     env.local_installs[0]("fr-voice")
     assert len(env.modals) == 1 and env.managers == [] and env.spoken == []
+
+
+@pytest.fixture
+def reloading(env):
+    plugin = env.plugin()
+    env.profile_manager.profiles = {
+        "code.exe": {"rate": 80, "voice": "bob"},
+        "mail.exe": {"pitch": 10},
+    }
+    env.use_synth()
+    env.focus(plugin, "code.exe")
+    return plugin
+
+
+def test_rule038_the_baseline_does_not_survive_a_synth_change(env, reloading):
+    replacement = env.use_synth(voice="cara", rate=5)
+    env.focus(reloading, "notepad.exe")
+    assert (replacement.voice, replacement.rate) == ("cara", 5)
+
+
+def test_rule038_a_reloaded_synth_gets_the_profile_of_the_focused_app(env, reloading):
+    synth = env.use_synth(rate=70)
+    env.focus(reloading, "code.exe")
+    assert (synth.voice, synth.rate, synth.pitch) == ("bob", 80, 40)
+
+
+def test_rule038_a_reloaded_synth_does_not_receive_the_old_baseline(env, reloading):
+    synth = env.use_synth(rate=70)
+    env.focus(reloading, "mail.exe")
+    assert (synth.voice, synth.rate, synth.pitch) == ("amy", 70, 10)

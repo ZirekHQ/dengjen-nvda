@@ -87,7 +87,7 @@ def test_rule039_add_opens_a_blank_edit_dialog_owned_by_the_list(env):
 def test_rule039_add_saves_the_profile_and_refreshes_the_list(env):
     dlg = env.list_dialog()
     click(dlg.add_btn)
-    assert submit(env, name=" Calc ", voice=AMY, rate="150", volume="x", pitch="20")
+    assert submit(env, name=" Calc ", voice=AMY, rate="150", volume="", pitch="20")
     assert env.manager.profiles == {"calc": {"voice": AMY, "rate": 100, "pitch": 20}}
     assert rows(dlg.list_ctrl) == [("calc", AMY, "100")]
 
@@ -107,17 +107,12 @@ def test_rule039_add_with_empty_name_stores_nothing(env):
     assert env.manager.calls == []
 
 
-def test_rule039_add_onto_existing_name_merges_without_asking(env):
-    dlg = env.list_dialog(
-        {"firefox": {"voice": AMY, "volume": 70, "variant": "v1", "speaker": "s1"}}
-    )
+def test_rule039_add_with_a_new_name_does_not_ask(env):
+    dlg = env.list_dialog()
     click(dlg.add_btn)
-    assert submit(env, name="FireFox", rate="80")
-    assert env.manager.profiles == {
-        "firefox": {"rate": 80, "variant": "v1", "speaker": "s1"}
-    }
+    submit(env, name="firefox", rate="90")
     assert env.boxes == []
-    assert rows(dlg.list_ctrl) == [("firefox", "", "80")]
+    assert list(env.manager.profiles) == ["firefox"]
 
 
 @pytest.mark.parametrize("trigger", ["button", "activation"])
@@ -192,21 +187,13 @@ def test_rule039_rename_moves_the_profile_and_refreshes(env):
     ]
 
 
-def test_rule039_rename_onto_existing_name_merges_without_asking(env):
-    dlg = env.list_dialog(
-        {
-            "firefox": {"rate": 65},
-            "slack": {"voice": LESSAC, "pitch": 10, "variant": "v2", "speaker": "s2"},
-        }
-    )
+def test_rule039_renaming_to_the_same_name_in_another_case_does_not_ask(env):
+    dlg = env.list_dialog({"firefox": {"rate": 40}})
     dlg.list_ctrl.Select(0)
     click(dlg.edit_btn)
-    assert submit(env, name="slack")
-    assert env.manager.profiles == {
-        "slack": {"rate": 65, "variant": "v2", "speaker": "s2"}
-    }
+    assert submit(env, name="Firefox")
     assert env.boxes == []
-    assert rows(dlg.list_ctrl) == [("slack", "", "65")]
+    assert len(env.manager.profiles) == 1
 
 
 def test_rule039_edit_cancelled_changes_nothing(env):

@@ -8,8 +8,8 @@ Python 3.13 is supported until 2029-10-31 (brief table, checked 2026-12-05). No 
 
 | Check | Result |
 |---|---|
-| Module tests, new code | 219 passed; 99% line and branch coverage |
-| Module tests, old code | 196 characterization pass; 23 intended-change tests fail |
+| Module tests, new code | 221 passed (2026-12-10, Linux) |
+| Module tests, old code | 195 characterization pass; 26 intended-change tests fail (2026-12-10) |
 | Old against new | equivalence cases executed: 22; 15 same, 7 approved differences, 0 missing |
 | Repository `tests/`, before and after the swap | 1291 passed, 29 skipped both times |
 | Ruff check and format check | clean |
@@ -55,6 +55,9 @@ Approved by the maintainer at the plan gate on 2026-12-08.
 | "default" is the speaker with the lowest id; the old code raised `KeyError` | RULE-036, Q23 |
 | `*.importing` folders are not listed and nothing is written into them | RULE-071, Q27 |
 | The unused `directory_name_prefix` parameter is gone | Dead parameter |
+| Reading or writing a tunable prosody value loads the voice first; the old code sent `None` as the voice id | Review follow-up; approved by the user (austek) 2026-12-10 |
+| A failed load leaves no `config_path` behind | Review follow-up, user 2026-12-10 |
+| A load worker that cannot start fails the load and a later load retries; the old code left the load pending forever | Review follow-up, user 2026-12-10 |
 
 Internal only: two descriptors replace six property pairs, and `get_voice_variants` is the
 module function that also serves the voice properties.
