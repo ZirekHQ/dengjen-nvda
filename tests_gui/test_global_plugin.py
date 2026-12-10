@@ -9,7 +9,6 @@ sysTrayIcon.menu is a real wx.Menu here, so Append/DestroyItem are genuinely
 exercised.
 """
 
-import contextlib
 import importlib
 import sys
 from concurrent.futures import Future
@@ -34,8 +33,7 @@ def plugin_module(gui_plugin_package):
 def plugin(plugin_module, nvda_gui):
     instance = plugin_module.GlobalPlugin()
     yield instance
-    with contextlib.suppress(Exception):
-        instance.terminate()
+    instance.terminate()
 
 
 @pytest.fixture
@@ -64,12 +62,14 @@ class _InlineExecutor:
 
 
 @pytest.fixture(autouse=True)
-def _destroy_the_dialog():
+def _destroy_the_dialog(nvda_gui):
     # gui.runScriptModalDialog is mocked, so the Destroy() it would do never runs.
     yield
     run = gui.runScriptModalDialog
     if getattr(run, "called", False) and len(run.call_args.args) > 1:
-        run.call_args.args[0].Destroy()
+        dialog = run.call_args.args[0]
+        if dialog:
+            dialog.Destroy()
 
 
 def _choose(retval):

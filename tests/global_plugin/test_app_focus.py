@@ -100,11 +100,11 @@ def test_a_zero_setting_is_restored(focused):
     assert focused.synth.rate == 0
 
 
-def test_the_baseline_survives_a_synth_change(focused):
+def test_the_baseline_does_not_survive_a_synth_change(focused):
     go(focused, "code.exe")
     replacement = focused.use_synth(voice="cara", rate=5)
     go(focused, "notepad.exe")
-    assert (replacement.voice, replacement.rate) == ("amy", 50)
+    assert (replacement.voice, replacement.rate) == ("cara", 5)
 
 
 @pytest.mark.parametrize("name", [None, "espeak"])
@@ -169,6 +169,20 @@ def test_after_a_failed_restore_the_previous_app_is_forgotten(focused):
     go(focused, "code.exe")
     assert focused.profile_manager.lookups == ["code.exe", "notepad.exe", "code.exe"]
     assert settings(synth) == ("bob", 80, 40)
+
+
+def test_a_reloaded_synth_gets_the_profile_of_the_focused_app(focused):
+    go(focused, "code.exe")
+    focused.use_synth(rate=70)
+    go(focused, "code.exe")
+    assert settings(focused.synth) == ("bob", 80, 40)
+
+
+def test_a_reloaded_synth_does_not_receive_the_old_baseline(focused):
+    go(focused, "code.exe")
+    focused.use_synth(rate=70)
+    go(focused, "mail.exe")
+    assert settings(focused.synth) == ("amy", 70, 10)
 
 
 def test_errors_are_swallowed_and_keep_the_last_app(focused):

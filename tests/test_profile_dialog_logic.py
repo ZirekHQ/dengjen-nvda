@@ -64,6 +64,23 @@ def test_parse_percent_limits_to_0_100_or_none(text, expected):
 
 
 @pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ("50", True),
+        (" 50 ", True),
+        ("150", True),
+        ("", True),
+        ("   ", True),
+        ("abc", False),
+        ("5.5", False),
+        ("50%", False),
+    ],
+)
+def test_a_percent_field_is_empty_or_a_whole_number(text, valid):
+    assert logic.is_percent_text(text) is valid
+
+
+@pytest.mark.parametrize(
     ("value", "expected"), [(None, ""), (0, "0"), (65, "65"), ("x", "x")]
 )
 def test_field_text_blanks_none_only(value, expected):

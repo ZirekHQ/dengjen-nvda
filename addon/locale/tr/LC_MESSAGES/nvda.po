@@ -526,6 +526,12 @@ msgstr ""
 msgid "Delete profile for '{app}'?"
 msgstr ""
 
+msgid "A profile for '{app}' already exists. Merge these settings into it?"
+msgstr ""
+
+msgid "Rate, volume and pitch must be whole numbers, or empty."
+msgstr ""
+
 msgid "Dengjen App Profiles"
 msgstr ""
 
