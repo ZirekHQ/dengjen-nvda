@@ -81,9 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pinned to the PR head, not actions/checkout's default ephemeral merge
-          # commit -- otherwise the scanner analyzes a SHA that doesn't match the
-          # PR, and SonarCloud can't attach status to the commit branch protection checks.
+          # The PR head, not the default merge commit: the shared scan analyzes the
+          # head SHA, so the coverage report must come from the same source lines.
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
