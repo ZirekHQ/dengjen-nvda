@@ -81,11 +81,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pinned to the PR head, not actions/checkout's default ephemeral merge
-          # commit -- otherwise the scanner analyzes a SHA that doesn't match the
-          # PR, and SonarCloud can't attach status to the commit branch protection checks.
+          # The PR head, not the default merge commit: the shared scan analyzes the
+          # head SHA, so the coverage report must come from the same source lines.
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0 # Sonar needs full history for new-code detection and blame
           persist-credentials: false
 
       - name: Set up Python
@@ -118,11 +116,6 @@ jobs:
           python -m coverage combine --append
           python -m coverage xml
 
-      - name: Archive workspace for the manual scan workflow
-        run: tar -czf "$RUNNER_TEMP/workspace.tar.gz" -C "$GITHUB_WORKSPACE" .
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ZirekHQ/.github/actions/sonar-fork-reports@9bda4e01378177695b72574c53a9e6f166438f13 # v1.4.1
         with:
-          name: sonar-fork-workspace
-          path: ${{ runner.temp }}/workspace.tar.gz
-          retention-days: 7
+          reports: coverage.xml
