@@ -113,16 +113,19 @@ class VoiceSwitch:
             log.exception(f"Failed to load voice `{value}`")
             self._announce_switch_failure(value)
 
-    def _begin_switch(self, value, voice_key):
+    def _begin_switch(self, value, voice_key, variant=None):
         tts = self._tts()
         origin = self.origin or (tts.voice, self.selected)
         tts.voice = voice_key
         self.origin = origin
         self.selected = value
         self._hooks.forget_cached_choices()
+        finish = partial(self._finish_switch, value)
+        if variant is not None:
+            finish = partial(self._finish_switch, value, variant)
         self._hooks.watch_load(
             tts.speech_options.voice,
-            partial(self._finish_switch, value),
+            finish,
             partial(self._revert_switch, value, origin),
         )
 
@@ -144,18 +147,22 @@ class VoiceSwitch:
             )
         )
 
-    def _finish_switch(self, value):
+    def _finish_switch(self, value, variant=None):
         self.origin = None
         self._hooks.forget_cached_choices()
         phrase_cache.clear()
-        if value in DengjenConfig:
-            variant = DengjenConfig[value].get("variant", self.variant())
-        else:
-            variant = self._standard_voice_map[value].variant
-        self.set_variant(variant)
+        self._settle_variant(value, variant)
         self._apply_voice_speaker(value)
         self._hooks.refresh_gui()
         self._hooks.on_voice_ready()
+
+    def _settle_variant(self, value, loaded_variant):
+        if loaded_variant is not None:
+            DengjenConfig.setdefault(value, {})["variant"] = loaded_variant
+        elif value in DengjenConfig:
+            self.set_variant(DengjenConfig[value].get("variant", self.variant()))
+        else:
+            self.set_variant(self._standard_voice_map[value].variant)
 
     def _apply_voice_speaker(self, value):
         speaker = (
@@ -197,15 +204,17 @@ class VoiceSwitch:
         return None
 
     def set_variant(self, value):
-        """Save variant `value` for the current voice and switch to it if installed."""
+        """Switch to installed variant `value`; save it once it has loaded."""
         voice_key = self._variant_key(value.lower())
         if voice_key not in self._voice_map:
             return
-        DengjenConfig.setdefault(self.current_voice_id(), {})["variant"] = value
-        if voice_key == self._tts().voice:
-            self._hooks.reapply_scale()
+        if voice_key != self._tts().voice:
+            self._begin_switch(self.current_voice_id(), voice_key, value)
             return
-        self._begin_switch(self.current_voice_id(), voice_key)
+        if self.in_progress:
+            return
+        DengjenConfig.setdefault(self.current_voice_id(), {})["variant"] = value
+        self._hooks.reapply_scale()
 
     def available_variants(self):
         """Return the installed variants of the selected voice."""

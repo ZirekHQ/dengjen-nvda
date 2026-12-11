@@ -192,6 +192,111 @@ class TestSwitch:
         )
 
 
+def _saved_variant():
+    section = config.conf["speech"][SECTION]
+    return section[STANDARD_KEY].get("variant") if STANDARD_KEY in section else None
+
+
+class TestVariantSaving:
+    def test_a_variant_is_not_saved_while_it_loads(self):
+        _tts, switch = _loaded_switch(_hooks())
+
+        switch.set_variant("fast")
+
+        assert _saved_variant() is None
+
+    def test_a_variant_is_saved_once_it_has_loaded(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+        switch.set_variant("fast")
+        (_voice_loading, on_ready, _on_failed), _ = hooks.watch_load.call_args
+
+        on_ready()
+
+        assert _saved_variant() == "fast"
+
+    def test_a_loaded_variant_is_not_switched_away_from(self):
+        hooks = _hooks()
+        tts, switch = _loaded_switch(hooks)
+        config.conf["speech"][SECTION][STANDARD_KEY] = {"variant": "standard"}
+        switch.set_variant("fast")
+        (_voice_loading, on_ready, _on_failed), _ = hooks.watch_load.call_args
+
+        on_ready()
+
+        assert tts.voice == FAST_KEY
+        assert hooks.watch_load.call_count == 1
+
+    def test_a_failed_load_keeps_the_variant_saved_before(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+        config.conf["speech"][SECTION][STANDARD_KEY] = {"variant": "standard"}
+        switch.set_variant("fast")
+        (_voice_loading, _on_ready, on_failed), _ = hooks.watch_load.call_args
+
+        on_failed(RuntimeError("corrupt"))
+
+        assert _saved_variant() == "standard"
+
+    def test_a_failed_load_with_no_variant_saved_before_saves_none(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+        switch.set_variant("fast")
+        (_voice_loading, _on_ready, on_failed), _ = hooks.watch_load.call_args
+
+        on_failed(RuntimeError("corrupt"))
+
+        assert _saved_variant() is None
+
+    def test_the_variant_already_loaded_is_saved_at_once(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+
+        switch.set_variant("standard")
+
+        assert _saved_variant() == "standard"
+        hooks.reapply_scale.assert_called_once_with()
+
+    def test_the_variant_is_saved_as_it_was_given(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+        switch.set_variant("Fast")
+        (_voice_loading, on_ready, _on_failed), _ = hooks.watch_load.call_args
+
+        on_ready()
+
+        assert _saved_variant() == "Fast"
+
+    def test_asking_again_for_a_loading_variant_does_not_save_it_early(self):
+        hooks = _hooks()
+        _tts, switch = _loaded_switch(hooks)
+        switch.set_variant("fast")
+
+        switch.set_variant("fast")
+
+        assert _saved_variant() is None
+
+    def test_a_voice_switch_loads_the_saved_variant_and_keeps_it(self):
+        hooks = _hooks()
+        tts, switch = _loaded_switch(hooks)
+        config.conf["speech"][SECTION][STANDARD_KEY] = {"variant": "fast"}
+
+        switch.set_voice(STANDARD_KEY)
+
+        assert tts.voice == FAST_KEY
+        (_voice_loading, on_ready, _on_failed), _ = hooks.watch_load.call_args
+        on_ready()
+        assert tts.voice == FAST_KEY
+        assert _saved_variant() == "fast"
+
+    def test_an_unknown_variant_is_not_saved(self):
+        _tts, switch = _loaded_switch(_hooks())
+
+        switch.set_variant("turbo")
+
+        assert _saved_variant() is None
+
+
 class TestValidVoices:
     def test_name_the_language_and_quality_once_per_voice(self):
         voices = [
