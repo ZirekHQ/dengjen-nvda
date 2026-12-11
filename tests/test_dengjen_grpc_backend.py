@@ -32,6 +32,20 @@ def _resolved_future(value):
     return f
 
 
+def _answering(value):
+    async def call(*args, **kwargs):
+        return value
+
+    return call
+
+
+def _raising(exc):
+    async def call(*args, **kwargs):
+        raise exc
+
+    return call
+
+
 def test_initialize_wraps_a_failure_as_backend_unavailable(monkeypatch):
     monkeypatch.setattr(
         dengjen_grpc, "initialize", lambda: _failed_future(RuntimeError("no port"))
@@ -91,17 +105,13 @@ def test_check_version_gives_up_as_backend_unavailable_after_one_failed_retry(
     assert len(attempts) == 2
 
 
-def test_load_voice_wraps_a_failure_as_voice_load_error(monkeypatch):
-    monkeypatch.setattr(
-        dengjen_grpc,
-        "load_voice",
-        lambda path: _failed_future(RuntimeError("bad proto")),
-    )
-    with pytest.raises(VoiceLoadError):
+def test_load_voice_wraps_a_failure_as_voice_load_error(monkeypatch, grpc_calls_inline):
+    monkeypatch.setattr(dengjen_grpc, "load_voice", _raising(RuntimeError("bad proto")))
+    with pytest.raises(VoiceLoadError, match="bad proto"):
         backend.load_voice("/tmp/v/config.json")
 
 
-def test_load_voice_maps_the_response_fields(monkeypatch):
+def test_load_voice_maps_the_response_fields(monkeypatch, grpc_calls_inline):
     class _FakeInfo:
         voice_key = "v1"
         supports_streaming_output = True
@@ -118,9 +128,7 @@ def test_load_voice_maps_the_response_fields(monkeypatch):
             noise_w = 0.8
             parameters = {}
 
-    ready = Future()
-    ready.set_result(_FakeInfo())
-    monkeypatch.setattr(dengjen_grpc, "load_voice", lambda path: ready)
+    monkeypatch.setattr(dengjen_grpc, "load_voice", _answering(_FakeInfo()))
 
     loaded = backend.load_voice("/tmp/v/config.json")
 
@@ -130,17 +138,19 @@ def test_load_voice_maps_the_response_fields(monkeypatch):
     assert loaded.defaults.noise_scale == 0.5
 
 
-def test_set_synth_options_wraps_a_failure_as_voice_load_error(monkeypatch):
+def test_set_synth_options_wraps_a_failure_as_voice_load_error(
+    monkeypatch, grpc_calls_inline
+):
     monkeypatch.setattr(
-        dengjen_grpc,
-        "set_synth_options",
-        lambda voice_id, **kw: _failed_future(RuntimeError("boom")),
+        dengjen_grpc, "set_synth_options", _raising(RuntimeError("boom"))
     )
-    with pytest.raises(VoiceLoadError):
+    with pytest.raises(VoiceLoadError, match="boom"):
         backend.set_synth_options("v1", noise_scale=0.5)
 
 
-def test_load_voice_carries_engine_parameters_into_defaults(monkeypatch):
+def test_load_voice_carries_engine_parameters_into_defaults(
+    monkeypatch, grpc_calls_inline
+):
     class _Info:
         voice_key = "v1"
         supports_streaming_output = False
@@ -157,16 +167,14 @@ def test_load_voice_carries_engine_parameters_into_defaults(monkeypatch):
             noise_w = 0.8
             parameters = {"noise_scale_w": 0.8}
 
-    monkeypatch.setattr(
-        dengjen_grpc, "load_voice", lambda path: _resolved_future(_Info())
-    )
+    monkeypatch.setattr(dengjen_grpc, "load_voice", _answering(_Info()))
 
     loaded = backend.load_voice("/tmp/v/config.json")
 
     assert loaded.defaults.parameters == {"noise_scale_w": 0.8}
 
 
-def test_get_synth_options_carries_engine_parameters(monkeypatch):
+def test_get_synth_options_carries_engine_parameters(monkeypatch, grpc_calls_inline):
     settings = types.SimpleNamespace(
         speaker="Alice",
         length_scale=1.0,
@@ -174,19 +182,16 @@ def test_get_synth_options_carries_engine_parameters(monkeypatch):
         noise_w=0.8,
         parameters={"noise_scale_w": 0.7},
     )
-    monkeypatch.setattr(
-        dengjen_grpc, "get_synth_options", lambda voice_id: _resolved_future(settings)
-    )
+    monkeypatch.setattr(dengjen_grpc, "get_synth_options", _answering(settings))
 
     assert backend.get_synth_options("v1").parameters == {"noise_scale_w": 0.7}
 
 
-def test_set_synth_options_forwards_parameters(monkeypatch):
+def test_set_synth_options_forwards_parameters(monkeypatch, grpc_calls_inline):
     seen = {}
 
-    def fake(voice_id, **kwargs):
+    async def fake(voice_id, **kwargs):
         seen.update(kwargs)
-        return _resolved_future(None)
 
     monkeypatch.setattr(dengjen_grpc, "set_synth_options", fake)
 

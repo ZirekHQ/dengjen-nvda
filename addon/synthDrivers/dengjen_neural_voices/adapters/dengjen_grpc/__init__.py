@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import types
 from dataclasses import dataclass, field
@@ -70,15 +71,26 @@ _SAVED_NAMES = (
 
 @dataclass(slots=True)
 class _RememberedVoice:
-    """A loaded voice and the options set on it, replayed after a restart (RULE-049)."""
+    """A loaded voice and the options set on it, replayed after a restart (RULE-049).
+
+    ``loaded`` is false while the current helper lacks the voice. ``reload`` is
+    the reload in flight, which every use of the voice joins.
+    """
 
     path: str
     options: dict = field(default_factory=dict)
+    loaded: bool = True
+    reload: asyncio.Task | None = None
 
 
 @dataclass(slots=True)
 class _EngineState:
-    """Sole owner of the helper process and its channel (RULE-043, 046, 050)."""
+    """Sole owner of the helper process and its channel (RULE-043, 046, 050).
+
+    ``generation`` counts the helpers this add-on has launched. ``shutdowns``
+    counts shutdowns; a launch publishes its helper only if none happened since
+    it began. ``lock`` makes shutdown and publishing mutually exclusive.
+    """
 
     process: subprocess.Popen | None = None
     port: int | None = None
@@ -91,6 +103,9 @@ class _EngineState:
     closing: bool = False
     voices: dict = field(default_factory=dict)
     relaunch: asyncio.Task | None = None
+    generation: int = 0
+    shutdowns: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
     def close_log(self):
         handle, self.log_handle = self.log_handle, None
@@ -378,7 +393,7 @@ def _spawn_server(env):
         | subprocess.ABOVE_NORMAL_PRIORITY_CLASS
     )
     try:
-        _STATE.process = subprocess.Popen(
+        return subprocess.Popen(
             args=_server_exe(),
             cwd=os.fspath(BIN_DIRECTORY),
             env=env,
@@ -392,43 +407,74 @@ def _spawn_server(env):
             exc_info=True,
         )
         _STATE.close_log()
-        return False
-    return True
+        return None
 
 
-def _abandon_unready_server():
+def _abandon_unready_server(process):
     try:
-        _STATE.process.kill()
+        process.kill()
     except Exception:
         log.debug("Failed to kill an unready GRPC server process", exc_info=True)
-    _STATE.process = None
-    _STATE.port = None
+    if _STATE.process is process:
+        _STATE.process = None
+        _STATE.port = None
     _STATE.close_log()
 
 
-def _await_handshake(log_path, token):
+def _launch_is_current(shutdowns):
+    return not _STATE.closing and _STATE.shutdowns == shutdowns
+
+
+def _publish_process(process, shutdowns):
+    with _STATE.lock:
+        if not _launch_is_current(shutdowns):
+            return False
+        _STATE.process = process
+        return True
+
+
+def _publish_server(process, port, token, shutdowns):
+    with _STATE.lock:
+        if not _launch_is_current(shutdowns):
+            return False
+        _STATE.port = port
+        _STATE.token = token
+        _STATE.generation += 1
+        globalVars.DENGJEN_GRPC_SERVER_PORT = port
+        globalVars.GRPC_SERVER_PROCESS = process
+        globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
+        return True
+
+
+def _await_handshake(process, log_path, token, shutdowns):
     try:
-        _STATE.port = _wait_for_listening_port(_STATE.process, log_path)
+        port = _wait_for_listening_port(process, log_path)
     except Exception:
         log.exception(
             "Dengjen GRPC server did not report a listening port; killing it.",
         )
-        _abandon_unready_server()
+        _abandon_unready_server(process)
         return False
-    _STATE.token = token
-    globalVars.DENGJEN_GRPC_SERVER_PORT = _STATE.port
-    globalVars.GRPC_SERVER_PROCESS = _STATE.process
-    globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
-    return True
+    if _publish_server(process, port, token, shutdowns):
+        return True
+    log.info("The add-on shut down while the GRPC server started; killing it.")
+    _abandon_unready_server(process)
+    return False
 
 
 def _launch_server():
+    shutdowns = _STATE.shutdowns
     token = new_token()
     env = _engine_environment(token)
     log_path = _open_server_log()
-    if log_path is None or not _spawn_server(env):
+    process = None if log_path is None else _spawn_server(env)
+    if process is None:
         return False
-    return _await_handshake(log_path, token)
+    if not _publish_process(process, shutdowns):
+        log.info("The add-on shut down while the GRPC server spawned; killing it.")
+        _abandon_unready_server(process)
+        return False
+    return _await_handshake(process, log_path, token, shutdowns)
 
 
 def _adopt_saved_server():
@@ -499,8 +545,13 @@ def _open_channel(port):
     _STATE.service = DengjenGrpcStub(_STATE.channel)
 
 
+def _reopen():
+    with _STATE.lock:
+        _STATE.closing = False
+
+
 async def _initialize():
-    _STATE.closing = False
+    _reopen()
     await _ensure_engine()
 
 
@@ -560,8 +611,10 @@ def _stop_process():
 
 
 def terminate():
-    _STATE.closing = True
-    _STATE.port = None
+    with _STATE.lock:
+        _STATE.closing = True
+        _STATE.shutdowns += 1
+        _STATE.port = None
     try:
         _cancel_relaunch()
         _teardown_transport()
@@ -613,12 +666,10 @@ async def get_dengjen_version():
 # --- gRPC calls ----------------------------------------------------------------
 
 
-@aio.asyncio_coroutine_to_concurrent_future
 async def load_voice(config_path):
     return await _STATE.service.LoadVoice(msgs.VoiceConfigLocation(path=config_path))
 
 
-@aio.asyncio_coroutine_to_concurrent_future
 async def get_synth_options(voice_id):
     return await _STATE.service.GetSynthesisOptions(msgs.VoiceRef(voice_key=voice_id))
 
@@ -653,7 +704,6 @@ def _settings_request(
     )
 
 
-@aio.asyncio_coroutine_to_concurrent_future
 async def set_synth_options(voice_id, **options):
     request = _settings_request(voice_id, **options)
     return await _STATE.service.SetSynthesisOptions(request)
@@ -706,6 +756,11 @@ def _engine_exited():
         return False
 
 
+def _needs_restart(generation):
+    """Whether a call that started on helper ``generation`` failed because it is gone."""
+    return generation != _STATE.generation or _engine_exited()
+
+
 async def _replay_voice(key, voice):
     service = _STATE.service
     info = await service.LoadVoice(msgs.VoiceConfigLocation(path=voice.path))
@@ -713,21 +768,40 @@ async def _replay_voice(key, voice):
         raise RuntimeError(f"voice {key} came back as {info.voice_key}")
     if voice.options:
         await service.SetSynthesisOptions(_settings_request(key, **voice.options))
+    voice.loaded = True
+
+
+async def _replay_voice_in_time(key, voice):
+    try:
+        await asyncio.wait_for(_replay_voice(key, voice), CALL_TIMEOUT)
+    except TimeoutError as exc:
+        raise TimeoutError(f"Voice {key} did not reload in time") from exc
+
+
+async def _reload_voice(key, voice):
+    loop = asyncio.get_running_loop()
+    task = voice.reload
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = voice.reload = loop.create_task(_replay_voice_in_time(key, voice))
+    await asyncio.shield(task)
+
+
+async def _ensure_voice_loaded(voice_id):
+    voice = _STATE.voices.get(voice_id)
+    if voice is not None and not voice.loaded:
+        await _reload_voice(voice_id, voice)
 
 
 async def _replay_voices():
+    """Reload every remembered voice; one that fails stays remembered, unloaded."""
+    for voice in _STATE.voices.values():
+        voice.loaded = False
     failures = {}
     for key, voice in dict(_STATE.voices).items():
         try:
-            await asyncio.wait_for(_replay_voice(key, voice), CALL_TIMEOUT)
-        except TimeoutError:
-            log.warning(
-                f"Voice {key} did not reload in time; retrying it on the next restart"
-            )
-            failures[key] = TimeoutError(f"Voice {key} did not reload in time")
+            await _reload_voice(key, voice)
         except Exception as exc:
-            log.warning(f"Could not restore voice {key}: {exc}")
-            _STATE.voices.pop(key, None)
+            log.warning(f"Could not restore voice {key}; loading it at next use: {exc}")
             failures[key] = exc
     return failures
 
@@ -737,11 +811,15 @@ async def _relaunch():
     return await _replay_voices()
 
 
-def _relaunch_task():
+def _relaunch_task(generation):
+    """The relaunch to join, or None when a helper newer than ``generation`` serves."""
     loop = asyncio.get_running_loop()
     task = _STATE.relaunch
-    if task is None or task.done() or task.get_loop() is not loop:
-        task = _STATE.relaunch = loop.create_task(_relaunch())
+    if task is not None and not task.done() and task.get_loop() is loop:
+        return task
+    if generation != _STATE.generation:
+        return None
+    task = _STATE.relaunch = loop.create_task(_relaunch())
     return task
 
 
@@ -755,20 +833,29 @@ def _cancel_relaunch():
         log.debug("The relaunch loop closed before the relaunch was cancelled")
 
 
-async def _relaunched():
-    """Join the running relaunch or start one, and return the replay failures by voice.
+async def _relaunched(generation):
+    """Join the running relaunch, or start one, and return the replay failures by voice.
 
-    Callers share one relaunch. A second relaunch would reap the first one's helper.
+    A second relaunch for the same generation would reap the first one's helper.
+    The shield keeps one cancelled caller from cancelling the relaunch the others
+    share, which would leave voices unloaded on the new helper. Returns no failures
+    when a helper newer than ``generation`` already serves.
     """
     if _STATE.closing:
         raise RuntimeError("the add-on is shutting down")
-    return await asyncio.shield(_relaunch_task())
+    task = _relaunch_task(generation)
+    return {} if task is None else await asyncio.shield(task)
 
 
-async def _recover(voice_id):
-    failures = await _relaunched()
+async def _load_after_relaunch(voice_id, failures):
+    """Raise the replay failure of ``voice_id``, or load it when the replay skipped it."""
     if voice_id in failures:
         raise failures[voice_id]
+    await _ensure_voice_loaded(voice_id)
+
+
+async def _recover(voice_id, generation):
+    await _load_after_relaunch(voice_id, await _relaunched(generation))
 
 
 def _remember_voice(key, config_path):
@@ -781,30 +868,37 @@ def _remember_options(key, options):
         voice.options.update({k: v for k, v in options.items() if v is not None})
 
 
-async def _restart_engine(cause, voice_id):
+async def _restart_engine(cause, voice_id, generation):
     try:
-        failures = await _relaunched()
+        failures = await _relaunched(generation)
     except Exception as exc:
         raise EngineRestartError(_with_espeak_hint(str(exc))) from cause
-    if voice_id in failures:
-        raise SynthesisError(_with_espeak_hint(str(failures[voice_id]))) from cause
+    try:
+        await _load_after_relaunch(voice_id, failures)
+    except Exception as exc:
+        raise SynthesisError(_with_espeak_hint(str(exc))) from cause
 
 
 @aio.asyncio_coroutine_to_concurrent_future
-async def restart_engine():
-    await _recover(None)
-
-
-def _load_voice_restarting_once(config_path):
+async def _call_restarting_once(voice_id, call):
+    """Run ``call`` with ``voice_id`` loaded; retry it once on a relaunched helper."""
+    generation = _STATE.generation
     try:
-        return load_voice(config_path).result(timeout=CALL_TIMEOUT)
+        await _ensure_voice_loaded(voice_id)
+        return await asyncio.wait_for(call(), CALL_TIMEOUT)
     except Exception:
-        if not _engine_exited():
+        if not _needs_restart(generation):
             raise
-        log.warning("Dengjen GRPC server exited; restarting it to load the voice.")
-    replay_wait = CALL_TIMEOUT * len(_STATE.voices)
-    restart_engine().result(timeout=STARTUP_TIMEOUT + replay_wait)
-    return load_voice(config_path).result(timeout=CALL_TIMEOUT)
+        log.warning("Dengjen GRPC server exited; restarting it to retry the call.")
+    await _recover(voice_id, generation)
+    return await asyncio.wait_for(call(), CALL_TIMEOUT)
+
+
+def _recovery_budget():
+    # Reaping stale helpers, a launch, the replay of each voice, then a reload,
+    # a first try and a retry.
+    launch = PROCESS_EXIT_TIMEOUT + STARTUP_TIMEOUT
+    return launch + CALL_TIMEOUT * (len(_STATE.voices) + 3)
 
 
 # --- TTSBackend adapter (RULE-048, 049) ----------------------------------------
@@ -815,6 +909,12 @@ def _result(call, error_type, timeout):
         return call().result(timeout=timeout)
     except Exception as exc:
         raise error_type(str(exc)) from exc
+
+
+def _call(voice_id, call, error_type):
+    return _result(
+        lambda: _call_restarting_once(voice_id, call), error_type, _recovery_budget()
+    )
 
 
 class DengjenGrpcBackend:
@@ -844,10 +944,7 @@ class DengjenGrpcBackend:
             raise BackendUnavailableError(str(exc)) from exc
 
     def load_voice(self, config_path):
-        try:
-            info = _load_voice_restarting_once(config_path)
-        except Exception as exc:
-            raise VoiceLoadError(str(exc)) from exc
+        info = _call(None, lambda: load_voice(config_path), VoiceLoadError)
         _remember_voice(info.voice_key, config_path)
         return LoadedVoice(
             backend_voice_id=info.voice_key,
@@ -858,16 +955,18 @@ class DengjenGrpcBackend:
         )
 
     def get_synth_options(self, backend_voice_id):
-        options = _result(
-            lambda: get_synth_options(backend_voice_id), VoiceLoadError, CALL_TIMEOUT
+        options = _call(
+            backend_voice_id,
+            lambda: get_synth_options(backend_voice_id),
+            VoiceLoadError,
         )
         return _to_synth_options(options)
 
     def set_synth_options(self, backend_voice_id, **kwargs):
-        _result(
+        _call(
+            backend_voice_id,
             lambda: set_synth_options(backend_voice_id, **kwargs),
             VoiceLoadError,
-            CALL_TIMEOUT,
         )
         _remember_options(backend_voice_id, kwargs)
 
@@ -890,15 +989,17 @@ class DengjenGrpcBackend:
             "appended_silence_ms": sentence_silence_ms,
             "streaming": streaming,
         }
+        generation = _STATE.generation
         delivered = restarted = False
         while True:
             try:
+                await _ensure_voice_loaded(backend_voice_id)
                 async for response in speak(**request):
                     delivered = True
                     yield response.audio_bytes
                 return
             except Exception as exc:
-                if delivered or restarted or not _engine_exited():
+                if delivered or restarted or not _needs_restart(generation):
                     raise SynthesisError(_with_espeak_hint(str(exc))) from exc
                 restarted = True
-                await _restart_engine(exc, backend_voice_id)
+                await _restart_engine(exc, backend_voice_id, generation)

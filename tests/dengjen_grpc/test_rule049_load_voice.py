@@ -124,10 +124,15 @@ def test_rule049_the_restart_wait_grows_with_the_voices_to_replay(
             waits.append(timeout)
             raise RuntimeError("restart not run")
 
-    monkeypatch.setattr(vm, "restart_engine", Recorded)
-    with pytest.raises(VoiceLoadError):
-        ready.load_voice("/fake/a.json")
-    assert waits == [vm.STARTUP_TIMEOUT + 2 * vm.CALL_TIMEOUT]
+    monkeypatch.setattr(vm, "_call_restarting_once", lambda *_: Recorded())
+    for _ in range(2):
+        with pytest.raises(VoiceLoadError):
+            ready.load_voice("/fake/a.json")
+        vm._remember_voice("c", "/fake/c.json")
+    reap_and_launch = vm.PROCESS_EXIT_TIMEOUT + vm.STARTUP_TIMEOUT
+    reload_try_and_retry = 3 * vm.CALL_TIMEOUT
+    assert waits[0] >= reap_and_launch + 2 * vm.CALL_TIMEOUT + reload_try_and_retry
+    assert waits[1] - waits[0] == vm.CALL_TIMEOUT
 
 
 def hang_replays_of_a(world):
@@ -140,7 +145,7 @@ def hang_replays_of_a(world):
 
 def recover_on_engine_loop(vm, world, voice_id):
     recovery = asyncio.run_coroutine_threadsafe(
-        vm._recover(voice_id), world.engine_loop
+        vm._recover(voice_id, vm._STATE.generation), world.engine_loop
     )
     return recovery.result(timeout=5)
 
@@ -183,7 +188,10 @@ def test_rule049_overlapping_restarts_share_one_relaunch(vm, ready, world):
     kill_engine(world)
 
     async def both():
-        await asyncio.gather(vm._recover("a"), vm._recover(None))
+        generation = vm._STATE.generation
+        await asyncio.gather(
+            vm._recover("a", generation), vm._recover(None, generation)
+        )
 
     asyncio.run_coroutine_threadsafe(both(), world.engine_loop).result(timeout=10)
     assert len(world.popen.instances) == 2
@@ -203,7 +211,7 @@ def test_rule049_terminate_cancels_a_running_relaunch_when_the_loop_survives(
     monkeypatch.setattr(vm.aio, "terminate", loop_survives)
 
     async def start():
-        return vm._relaunch_task()
+        return vm._relaunch_task(vm._STATE.generation)
 
     loop = world.engine_loop
     task = asyncio.run_coroutine_threadsafe(start(), loop).result(timeout=5)
@@ -233,8 +241,9 @@ def test_rule049_a_cancelled_caller_does_not_cancel_the_shared_relaunch(
     kill_engine(world)
 
     async def cancel_one():
-        first = asyncio.ensure_future(vm._recover("a"))
-        second = asyncio.ensure_future(vm._recover(None))
+        generation = vm._STATE.generation
+        first = asyncio.ensure_future(vm._recover("a", generation))
+        second = asyncio.ensure_future(vm._recover(None, generation))
         await asyncio.sleep(0)
         first.cancel()
         await second
