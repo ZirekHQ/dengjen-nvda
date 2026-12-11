@@ -241,9 +241,9 @@ class TestGrpcChannelTeardown:
             "asyncio": asyncio,
             "aio": aio,
             "log": types.SimpleNamespace(debug=lambda *a, **k: None),
-            "CHANNEL": channel,
-            "CHANNEL_PORT": 50051,
-            "DENGJEN_GRPC_SERVICE": object(),
+            "_STATE": types.SimpleNamespace(
+                channel=channel, channel_port=50051, service=object()
+            ),
             "CHANNEL_CLOSE_TIMEOUT": 5,
         }
         close_channel = _load_module_function(
@@ -253,7 +253,7 @@ class TestGrpcChannelTeardown:
             warnings.simplefilter("always")
             close_channel()
             gc.collect()
-        return namespace, caught
+        return namespace["_STATE"], caught
 
     def test_dropping_the_close_coroutine_is_detectable(self):
         """Self-check: the assertions below are only meaningful if this warns."""
@@ -267,31 +267,31 @@ class TestGrpcChannelTeardown:
 
     def test_close_channel_awaits_close_on_the_owning_loop(self):
         channel = _FakeAioChannel()
-        namespace, caught = self._close_channel_with(channel)
+        state, caught = self._close_channel_with(channel)
 
         assert channel.close_awaited
         assert channel.closed_on_loop is aio.ENGINE.event_loop
-        assert namespace["CHANNEL"] is None
-        assert namespace["CHANNEL_PORT"] is None
-        assert namespace["DENGJEN_GRPC_SERVICE"] is None
+        assert state.channel is None
+        assert state.channel_port is None
+        assert state.service is None
         assert _never_awaited_warnings(caught) == []
 
     def test_close_channel_discards_coroutine_when_loop_is_gone(self):
         aio.terminate()
         channel = _FakeAioChannel()
-        namespace, caught = self._close_channel_with(channel)
+        state, caught = self._close_channel_with(channel)
 
         assert not channel.close_awaited
-        assert namespace["CHANNEL"] is None
-        assert namespace["CHANNEL_PORT"] is None
-        assert namespace["DENGJEN_GRPC_SERVICE"] is None
+        assert state.channel is None
+        assert state.channel_port is None
+        assert state.service is None
         assert _never_awaited_warnings(caught) == []
 
     def test_close_channel_clears_port_and_service_even_when_already_none(self):
-        namespace, _ = self._close_channel_with(None)
+        state, _ = self._close_channel_with(None)
 
-        assert namespace["CHANNEL_PORT"] is None
-        assert namespace["DENGJEN_GRPC_SERVICE"] is None
+        assert state.channel_port is None
+        assert state.service is None
 
 
 class TestSynthDriverShimReexport:

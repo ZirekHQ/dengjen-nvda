@@ -77,10 +77,12 @@ def _synthesize():
 
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
-    dengjen_grpc.LOADED_VOICES.clear()
+    dengjen_grpc._STATE.voices.clear()
+    monkeypatch.setattr(dengjen_grpc._STATE, "closing", False)
+    monkeypatch.setattr(dengjen_grpc._STATE, "relaunch", None)
     monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", _Process(exited=True))
     yield
-    dengjen_grpc.LOADED_VOICES.clear()
+    dengjen_grpc._STATE.voices.clear()
 
 
 @pytest.fixture
@@ -108,8 +110,8 @@ def test_load_voice_remembers_the_config_path(monkeypatch):
     )
     monkeypatch.setattr(dengjen_grpc, "load_voice", lambda path: _resolved(info))
     backend.load_voice("/voices/v.json")
-    assert dengjen_grpc.LOADED_VOICES == {
-        "v": {"path": "/voices/v.json", "options": {}}
+    assert dengjen_grpc._STATE.voices == {
+        "v": dengjen_grpc._RememberedVoice("/voices/v.json")
     }
 
 
@@ -120,7 +122,7 @@ def test_set_synth_options_remembers_only_the_values_that_were_set(monkeypatch):
     )
     backend.set_synth_options("v", speaker=2, length_scale=None)
     backend.set_synth_options("v", noise_w=0.5)
-    assert dengjen_grpc.LOADED_VOICES["v"]["options"] == {"speaker": 2, "noise_w": 0.5}
+    assert dengjen_grpc._STATE.voices["v"].options == {"speaker": 2, "noise_w": 0.5}
 
 
 def test_set_synth_options_ignores_a_voice_that_was_never_loaded(monkeypatch):
@@ -128,7 +130,7 @@ def test_set_synth_options_ignores_a_voice_that_was_never_loaded(monkeypatch):
         dengjen_grpc, "set_synth_options", lambda *a, **k: _resolved(None)
     )
     backend.set_synth_options("ghost", speaker=1)
-    assert dengjen_grpc.LOADED_VOICES == {}
+    assert dengjen_grpc._STATE.voices == {}
 
 
 def test_a_dead_helper_is_restarted_voices_replayed_and_the_utterance_retried(
@@ -254,7 +256,7 @@ def test_a_deleted_inactive_voice_does_not_block_the_active_voice(monkeypatch):
 
     assert _synthesize() == [b"ok"]
     assert service.loads == ["/v"]
-    assert list(dengjen_grpc.LOADED_VOICES) == ["v"]
+    assert list(dengjen_grpc._STATE.voices) == ["v"]
 
 
 def test_the_spoken_voice_failing_to_restore_fails_the_utterance_but_replays_the_rest(
@@ -269,7 +271,7 @@ def test_the_spoken_voice_failing_to_restore_fails_the_utterance_but_replays_the
     with pytest.raises(SynthesisError, match="missing /v"):
         _synthesize()
     assert service.loads == ["/other"]
-    assert list(dengjen_grpc.LOADED_VOICES) == ["other"]
+    assert list(dengjen_grpc._STATE.voices) == ["other"]
 
 
 def test_cancelling_the_utterance_does_not_stop_the_voice_replay(monkeypatch):
@@ -351,8 +353,8 @@ def test_rule049_load_voice_on_a_dead_helper_restarts_it_and_loads_the_voice(
     assert backend.load_voice("/voices/v.json").backend_voice_id == "v"
     assert len(restart_recorder) == 1
     assert calls == ["/voices/v.json", "/voices/v.json"]
-    assert dengjen_grpc.LOADED_VOICES == {
-        "v": {"path": "/voices/v.json", "options": {}}
+    assert dengjen_grpc._STATE.voices == {
+        "v": dengjen_grpc._RememberedVoice("/voices/v.json")
     }
 
 
@@ -376,7 +378,7 @@ def test_rule049_load_voice_failing_after_the_restart_is_raised(
         backend.load_voice("/voices/v.json")
     assert len(restart_recorder) == 1
     assert len(calls) == 2
-    assert dengjen_grpc.LOADED_VOICES == {}
+    assert dengjen_grpc._STATE.voices == {}
 
 
 class _RecordingFuture:
@@ -432,7 +434,7 @@ def test_rule049_a_cancelled_voice_switch_does_not_cancel_the_shared_relaunch(
         monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVICE", service)
 
     monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
-    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", None)
+    monkeypatch.setattr(dengjen_grpc._STATE, "relaunch", None)
     dengjen_grpc._remember_voice("/A", "/a")
 
     async def run():
@@ -449,7 +451,7 @@ def test_rule049_a_cancelled_voice_switch_does_not_cancel_the_shared_relaunch(
 def test_rule049_terminate_tears_down_when_the_relaunch_loop_closed(monkeypatch):
     torn_down = []
     gone = asyncio.new_event_loop()
-    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", gone.create_future())
+    monkeypatch.setattr(dengjen_grpc._STATE, "relaunch", gone.create_future())
     gone.close()
     monkeypatch.setattr(
         dengjen_grpc, "close_channel", lambda: torn_down.append("channel")
@@ -459,7 +461,7 @@ def test_rule049_terminate_tears_down_when_the_relaunch_loop_closed(monkeypatch)
     dengjen_grpc.terminate()
 
     assert torn_down == ["channel", "loop"]
-    assert dengjen_grpc.RELAUNCH_TASK is None
+    assert dengjen_grpc._STATE.relaunch is None
 
 
 def test_rule049_terminate_cancels_a_running_relaunch(monkeypatch):
@@ -470,7 +472,7 @@ def test_rule049_terminate_cancels_a_running_relaunch(monkeypatch):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(dengjen_grpc, "_ensure_engine", fake_ensure_engine)
-    monkeypatch.setattr(dengjen_grpc, "RELAUNCH_TASK", None)
+    monkeypatch.setattr(dengjen_grpc._STATE, "relaunch", None)
     monkeypatch.setattr(dengjen_grpc, "close_channel", lambda: None)
     monkeypatch.setattr(dengjen_grpc.aio, "terminate", lambda: None)
 
@@ -484,7 +486,7 @@ def test_rule049_terminate_cancels_a_running_relaunch(monkeypatch):
 
     assert asyncio.run(run()) is True
     assert started == [None]
-    assert dengjen_grpc.RELAUNCH_TASK is None
+    assert dengjen_grpc._STATE.relaunch is None
 
 
 def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(monkeypatch):

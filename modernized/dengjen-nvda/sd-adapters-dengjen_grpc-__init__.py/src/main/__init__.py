@@ -704,7 +704,7 @@ async def _replay_voice(key, voice):
     service = _STATE.service
     info = await service.LoadVoice(msgs.VoiceConfigLocation(path=voice.path))
     if info.voice_key != key:
-        raise RuntimeError(f"voice {key} came back from the engine as {info.voice_key}")
+        raise RuntimeError(f"voice {key} came back as {info.voice_key}")
     if voice.options:
         await service.SetSynthesisOptions(_settings_request(key, **voice.options))
 

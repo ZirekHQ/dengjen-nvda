@@ -1,3 +1,7 @@
+"""TTSBackend adapter over the detached dengjen-tts-grpc helper process."""
+
+from __future__ import annotations
+
 import asyncio
 import atexit
 import contextlib
@@ -5,28 +9,126 @@ import ctypes
 import os
 import re
 import subprocess
+import sys
 import time
+import types
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import globalVars
 from logHandler import log
 
+from ...const import DENGJEN_JAPANESE_DICTIONARY_DIR, DENGJEN_VOICES_BASE_DIR
+from ...helpers import BIN_DIRECTORY, import_bundled_library
+from ...japanese_dictionary import engine_environment as japanese_dictionary_environment
+from ...ports.tts_backend import (
+    BackendUnavailableError,
+    LoadedVoice,
+    SynthesisError,
+    SynthOptions,
+    VoiceLoadError,
+)
+
+with import_bundled_library():
+    import grpc
+
+    from ... import aio
+    from .auth import TOKEN_ENVIRONMENT_VARIABLE, client_interceptors, new_token
+    from .grpc_protos import dengjen_grpc_pb2 as msgs
+    from .grpc_protos.dengjen_grpc_pb2_grpc import DengjenGrpcStub
+
 VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+SERVER_CHECK_TIMEOUT = 15
+STARTUP_TIMEOUT = SERVER_CHECK_TIMEOUT + 5
+CALL_TIMEOUT = 10
+CHANNEL_CLOSE_TIMEOUT = 5
+PORT_HANDSHAKE_TIMEOUT = 10
+PROCESS_EXIT_TIMEOUT = 3
+
+STATUS_ILLEGAL_INSTRUCTION = 0xC000001D
+ESPEAK_INIT_FAILURE = "Failed to initialize eSpeak-ng"
+_LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
+_EXIT_CODE_HINTS = {
+    STATUS_ILLEGAL_INSTRUCTION: (
+        "the CPU lacks an instruction set the engine requires"
+        " (STATUS_ILLEGAL_INSTRUCTION)"
+    ),
+}
+_RETRY_WARNING = (
+    "Dengjen GRPC server was not ready on the first attempt "
+    "(it did not report a port or answer the version handshake); "
+    "retrying once with a fresh subprocess."
+)
+_SAVED_NAMES = (
+    "DENGJEN_GRPC_SERVER_PORT",
+    "GRPC_SERVER_PROCESS",
+    "DENGJEN_GRPC_AUTH_TOKEN",
+)
+
+
+@dataclass(slots=True)
+class _RememberedVoice:
+    """A loaded voice and the options set on it, replayed after a restart (RULE-049)."""
+
+    path: str
+    options: dict = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class _EngineState:
+    """Sole owner of the helper process and its channel (RULE-043, 046, 050)."""
+
+    process: subprocess.Popen | None = None
+    port: int | None = None
+    token: str | None = None
+    log_handle: object | None = None
+    channel: object | None = None
+    channel_port: int | None = None
+    channel_token: str | None = None
+    service: object | None = None
+    closing: bool = False
+    voices: dict = field(default_factory=dict)
+    relaunch: asyncio.Task | None = None
+
+    def close_log(self):
+        handle, self.log_handle = self.log_handle, None
+        if handle is not None:
+            handle.close()
+
+
+_STATE = _EngineState()
+_STATE_ALIASES = {
+    "DENGJEN_GRPC_SERVER_PORT": "port",
+    "DENGJEN_GRPC_AUTH_TOKEN": "token",
+    "GRPC_SERVER_PROCESS": "process",
+    "SERVER_LOG_HANDLE": "log_handle",
+    "CHANNEL": "channel",
+    "CHANNEL_PORT": "channel_port",
+    "CHANNEL_AUTH_TOKEN": "channel_token",
+    "DENGJEN_GRPC_SERVICE": "service",
+}
+
+
+def _alias(field):
+    return property(
+        lambda _module: getattr(_STATE, field),
+        lambda _module, value: setattr(_STATE, field, value),
+    )
+
+
+class _AliasedModule(types.ModuleType):
+    """Keeps the legacy module-level state names as views of _STATE."""
+
+
+for _name, _field in _STATE_ALIASES.items():
+    setattr(_AliasedModule, _name, _alias(_field))
+sys.modules[__name__].__class__ = _AliasedModule
+
+
+# --- RULE-042: Visual C++ runtime ---------------------------------------------
 
 
 def _vcruntime_missing():
-    """Return True if vcruntime140_1.dll cannot be loaded.
-
-    dengjen-tts-grpc.exe is built with MSVC and needs the Visual C++ 2015-2022
-    Redistributable (x64). On fresh Windows installs without it, Popen
-    succeeds but the child process exits immediately with a missing-DLL
-    dialog the user never sees from inside NVDA; the addon then logs the
-    misleading 'Connection refused' from the failing gRPC channel.
-
-    Use ctypes.WinDLL to ask Windows directly — it respects the standard
-    DLL search path, so this is more reliable than checking a fixed
-    System32 location.
-    """
     try:
         ctypes.WinDLL("vcruntime140_1.dll")
         return False
@@ -35,11 +137,6 @@ def _vcruntime_missing():
 
 
 def _show_vcruntime_warning():
-    """Defer a user-facing wx messageBox about the missing VC++ redistributable.
-
-    Imports of wx and gui are local so this module stays importable from
-    contexts (tests, headless tooling) where the NVDA GUI isn't available.
-    """
     try:
         import gui
         import wx
@@ -62,119 +159,75 @@ def _show_vcruntime_warning():
         )
 
 
-from ...const import DENGJEN_JAPANESE_DICTIONARY_DIR, DENGJEN_VOICES_BASE_DIR
-from ...helpers import BIN_DIRECTORY, import_bundled_library
-from ...japanese_dictionary import engine_environment as japanese_dictionary_environment
-from ...ports.tts_backend import (
-    BackendUnavailableError,
-    LoadedVoice,
-    SynthesisError,
-    SynthOptions,
-    VoiceLoadError,
-)
-
-with import_bundled_library():
-    import grpc
-
-    from ... import aio
-    from .auth import TOKEN_ENVIRONMENT_VARIABLE, client_interceptors, new_token
-    from .grpc_protos import dengjen_grpc_pb2 as msgs
-    from .grpc_protos.dengjen_grpc_pb2_grpc import DengjenGrpcStub
+def _report_missing_vcruntime():
+    log.error(
+        "Dengjen GRPC server cannot start: vcruntime140_1.dll not found. "
+        "The Microsoft Visual C++ 2015-2022 Redistributable (x64) is required. "
+        f"Download and install it from {VC_REDIST_URL} then restart NVDA."
+    )
+    _show_vcruntime_warning()
 
 
-DENGJEN_GRPC_SERVER_PORT = None
-DENGJEN_GRPC_AUTH_TOKEN = None
-GRPC_SERVER_PROCESS = None
-SERVER_LOG_HANDLE = None
-CHANNEL = None
-CHANNEL_PORT = None
-CHANNEL_AUTH_TOKEN = None
-DENGJEN_GRPC_SERVICE = None
-LOADED_VOICES = {}
-RELAUNCH_TASK = None
-SERVER_CHECK_TIMEOUT = 15
-
-
-STARTUP_TIMEOUT = SERVER_CHECK_TIMEOUT + 5
-CALL_TIMEOUT = 10
-CHANNEL_CLOSE_TIMEOUT = 5
-PORT_HANDSHAKE_TIMEOUT = 10
-PROCESS_EXIT_TIMEOUT = 3
-
-
-_LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
-
-STATUS_ILLEGAL_INSTRUCTION = 0xC000001D
-_EXIT_CODE_HINTS = {
-    STATUS_ILLEGAL_INSTRUCTION: (
-        "the CPU lacks an instruction set the engine requires"
-        " (STATUS_ILLEGAL_INSTRUCTION)"
-    ),
-}
+# --- RULE-044: port handshake --------------------------------------------------
 
 
 def _describe_exit_code(exit_code):
-    """Return the exit code, with a cause when it maps to a known NT status."""
     hint = _EXIT_CODE_HINTS.get(exit_code & 0xFFFFFFFF)
     return f"{exit_code}; {hint}" if hint else str(exit_code)
 
 
-def _wait_for_listening_port(process, log_path, timeout=None, poll_interval=0.05):
-    """Poll the server's log file for its handshake line and return the port.
+def _listening_port(log_path):
+    try:
+        content = Path(log_path).read_bytes().decode(errors="replace")
+    except OSError:
+        return None
+    match = _LISTENING_LINE_RE.search(content)
+    return int(match.group(1)) if match else None
 
-    Requires the trailing newline in the match so a line still being
-    flushed mid-write can't be read as a complete, truncated port number.
-    """
-    if timeout is None:
-        timeout = PORT_HANDSHAKE_TIMEOUT
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            with open(log_path, "rb") as log_file:
-                content = log_file.read().decode(errors="replace")
-        except OSError:
-            content = ""
-        match = _LISTENING_LINE_RE.search(content)
-        if match:
-            return int(match.group(1))
-        exit_code = process.poll()
-        if exit_code is not None:
-            raise RuntimeError(
-                "dengjen-tts-grpc.exe exited before reporting its listening "
-                f"port (exit code: {_describe_exit_code(exit_code)})"
-            )
-        if time.monotonic() >= deadline:
-            raise TimeoutError(
-                f"dengjen-tts-grpc.exe did not report its listening port "
-                f"within {timeout}s"
-            )
+
+def _raise_if_not_ready(process, deadline, limit):
+    exit_code = process.poll()
+    if exit_code is not None:
+        raise RuntimeError(
+            "dengjen-tts-grpc.exe exited before reporting its listening "
+            f"port (exit code: {_describe_exit_code(exit_code)})"
+        )
+    if time.monotonic() >= deadline:
+        raise TimeoutError(
+            f"dengjen-tts-grpc.exe did not report its listening port within {limit}s"
+        )
+
+
+def _wait_for_listening_port(process, log_path, timeout=None, poll_interval=0.05):
+    limit = PORT_HANDSHAKE_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + limit
+    while (port := _listening_port(log_path)) is None:
+        _raise_if_not_ready(process, deadline, limit)
         time.sleep(poll_interval)
+    return port
+
+
+# --- RULE-047: abandoned engine cleanup ---------------------------------------
 
 
 def _clear_saved_server_state():
-    for name in (
-        "DENGJEN_GRPC_SERVER_PORT",
-        "GRPC_SERVER_PROCESS",
-        "DENGJEN_GRPC_AUTH_TOKEN",
-    ):
+    for name in _SAVED_NAMES:
         if hasattr(globalVars, name):
             delattr(globalVars, name)
 
 
-def _matches_grpc_exe(proc, grpc_server_exe):
-    """Best-effort match: a process can exit or become inaccessible between
-    enumeration and inspection, so any lookup failure here just means "not
-    a match" rather than aborting the scan."""
+def _lookup(call):
     try:
-        name = proc.name()
+        return call()
     except Exception:
-        return False
+        return None
+
+
+def _matches_grpc_exe(proc, grpc_server_exe):
+    name = _lookup(proc.name)
     if not name or "dengjen-tts-grpc" not in name.lower():
         return False
-    try:
-        exe = proc.exe()
-    except Exception:
-        return False
+    exe = _lookup(proc.exe)
     if not exe:
         return False
     try:
@@ -184,17 +237,7 @@ def _matches_grpc_exe(proc, grpc_server_exe):
 
 
 def _owned_by_this_process(proc):
-    """DETACHED_PROCESS keeps the Windows parent-process link. An NVDA
-    in-process restart reuses the OS pid but drops this module's
-    globalVars-backed state, so a same-path helper still parented by our
-    own pid is one start_grpc_server() failed to reconnect to; one parented
-    by another still-live NVDA process (e.g. the secure desktop instance)
-    must be left alone.
-    """
-    try:
-        parent = proc.parent()
-    except Exception:
-        return False
+    parent = _lookup(proc.parent)
     return parent is not None and parent.pid == os.getpid()
 
 
@@ -217,25 +260,15 @@ def _terminate_stale_grpc_helpers(psutil, processes):
                 "Could not terminate an abandoned Dengjen GRPC helper", exc_info=True
             )
     _, alive = psutil.wait_procs(processes, timeout=PROCESS_EXIT_TIMEOUT)
-    removed_count = len(processes) - len(alive)
-    if removed_count:
-        log.info(f"Removed {removed_count} abandoned Dengjen GRPC helper process(es)")
+    if removed := len(processes) - len(alive):
+        log.info(f"Removed {removed} abandoned Dengjen GRPC helper process(es)")
     if alive:
-        # On Windows, terminate() and kill() both call TerminateProcess. A
-        # second attempt cannot improve the result, so report and continue.
         log.warning(
             f"Could not remove {len(alive)} abandoned Dengjen GRPC helper process(es)"
         )
 
 
 def _reap_stale_grpc_servers(grpc_server_exe):
-    """Recovery for a helper left running after a failed local shutdown --
-    most commonly an NVDA in-process restart, which reuses the OS pid but
-    drops this module's globalVars-backed state. Must never make the
-    synthesizer unavailable in an otherwise healthy NVDA session, so any
-    failure here -- including psutil being unavailable -- is logged and
-    swallowed rather than raised.
-    """
     try:
         with import_bundled_library():
             import psutil
@@ -254,40 +287,30 @@ def _reap_stale_grpc_servers(grpc_server_exe):
 def _saved_server_is_alive():
     if not hasattr(globalVars, "DENGJEN_GRPC_SERVER_PORT"):
         return False
-    saved_process = getattr(globalVars, "GRPC_SERVER_PROCESS", None)
+    saved = getattr(globalVars, "GRPC_SERVER_PROCESS", None)
     try:
-        return saved_process is not None and saved_process.poll() is None
+        return saved is not None and saved.poll() is None
     except OSError:
         log.debug("Could not inspect the saved Dengjen GRPC helper", exc_info=True)
         return False
 
 
 def _reap_if_needed(grpc_server_exe):
-    """Run off the aio loop thread by initialize(), before start_grpc_server()
-    decides whether to reuse the saved helper or spawn a replacement.
-
-    Skipped entirely when the saved helper is still alive -- there is
-    nothing stale to look for, and it avoids running the system-wide
-    psutil scan on every single call.
-    """
     if _saved_server_is_alive():
         return
     _clear_saved_server_state()
     _reap_stale_grpc_servers(grpc_server_exe)
 
 
+# --- RULE-043: reuse or launch -------------------------------------------------
+
+
 def _release_previous_server():
-    global GRPC_SERVER_PROCESS, SERVER_LOG_HANDLE
-    if SERVER_LOG_HANDLE is not None:
-        SERVER_LOG_HANDLE.close()
-        SERVER_LOG_HANDLE = None
-    if GRPC_SERVER_PROCESS is not None:
+    _STATE.close_log()
+    if _STATE.process is not None:
         with contextlib.suppress(subprocess.TimeoutExpired):
-            GRPC_SERVER_PROCESS.wait(timeout=0)
-        GRPC_SERVER_PROCESS = None
-
-
-ESPEAK_INIT_FAILURE = "Failed to initialize eSpeak-ng"
+            _STATE.process.wait(timeout=0)
+        _STATE.process = None
 
 
 def _nvda_espeak_data_dir():
@@ -304,62 +327,59 @@ def _with_espeak_hint(message):
     )
 
 
-def start_grpc_server():
-    global GRPC_SERVER_PROCESS, DENGJEN_GRPC_SERVER_PORT, SERVER_LOG_HANDLE
-    global DENGJEN_GRPC_AUTH_TOKEN
-    if _saved_server_is_alive():
-        DENGJEN_GRPC_SERVER_PORT = globalVars.DENGJEN_GRPC_SERVER_PORT
-        GRPC_SERVER_PROCESS = globalVars.GRPC_SERVER_PROCESS
-        DENGJEN_GRPC_AUTH_TOKEN = getattr(globalVars, "DENGJEN_GRPC_AUTH_TOKEN", None)
-        return True
-    _clear_saved_server_state()
-    _release_previous_server()
-    if _vcruntime_missing():
-        log.error(
-            "Dengjen GRPC server cannot start: vcruntime140_1.dll not found. "
-            "The Microsoft Visual C++ 2015-2022 Redistributable (x64) is required. "
-            f"Download and install it from {VC_REDIST_URL} then restart NVDA."
-        )
-        _show_vcruntime_warning()
-        return False
-    grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
-    nvda_espeak_dir = _nvda_espeak_data_dir()
-    token = new_token()
+def _server_exe():
+    return os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
+
+
+def _engine_environment(token):
     env = os.environ.copy()
     env.update(
         {
             TOKEN_ENVIRONMENT_VARIABLE: token,
             "DENGJEN_GRPC_SERVER_PORT": "0",
-            "DENGJEN_ESPEAKNG_DATA_DIRECTORY": os.fspath(nvda_espeak_dir),
+            "DENGJEN_ESPEAKNG_DATA_DIRECTORY": os.fspath(_nvda_espeak_data_dir()),
             "DENGJEN_GRPC": "info",
         }
     )
     env.update(japanese_dictionary_environment(DENGJEN_JAPANESE_DICTIONARY_DIR, env))
-    creationflags = (
-        subprocess.DETACHED_PROCESS
-        | subprocess.CREATE_NEW_PROCESS_GROUP
-        | subprocess.ABOVE_NORMAL_PRIORITY_CLASS
-    )
+    return env
+
+
+def _open_for_handover(path):
+    with contextlib.ExitStack() as stack:
+        handle = stack.enter_context(Path(path).open("wb"))
+        stack.pop_all()
+        return handle
+
+
+def _open_server_log():
+    path = os.path.join(DENGJEN_VOICES_BASE_DIR, "logs", "dengjen-tts-grpc.log")
     try:
-        server_log_file = os.path.join(
-            DENGJEN_VOICES_BASE_DIR, "logs", "dengjen-tts-grpc.log"
-        )
-        Path(server_log_file).parent.mkdir(parents=True, exist_ok=True)
-        server_stdout = SERVER_LOG_HANDLE = open(server_log_file, "wb")  # noqa: SIM115
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        _STATE.log_handle = _open_for_handover(path)
     except OSError:
         log.exception(
             "Failed to open server log file for writing; cannot confirm the "
             "Dengjen GRPC server's listening port without it.",
             exc_info=True,
         )
-        return False
+        return None
+    return path
+
+
+def _spawn_server(env):
+    flags = (
+        subprocess.DETACHED_PROCESS
+        | subprocess.CREATE_NEW_PROCESS_GROUP
+        | subprocess.ABOVE_NORMAL_PRIORITY_CLASS
+    )
     try:
-        GRPC_SERVER_PROCESS = subprocess.Popen(
-            args=grpc_server_exe,
+        _STATE.process = subprocess.Popen(
+            args=_server_exe(),
             cwd=os.fspath(BIN_DIRECTORY),
             env=env,
-            creationflags=creationflags,
-            stdout=server_stdout,
+            creationflags=flags,
+            stdout=_STATE.log_handle,
             stderr=subprocess.STDOUT,
         )
     except Exception:
@@ -367,99 +387,137 @@ def start_grpc_server():
             "Failed to start Dengjen GRPC server. The synth will not be available.",
             exc_info=True,
         )
-        if SERVER_LOG_HANDLE is not None:
-            SERVER_LOG_HANDLE.close()
-            SERVER_LOG_HANDLE = None
+        _STATE.close_log()
         return False
+    return True
+
+
+def _abandon_unready_server():
     try:
-        DENGJEN_GRPC_SERVER_PORT = _wait_for_listening_port(
-            GRPC_SERVER_PROCESS, server_log_file
-        )
+        _STATE.process.kill()
+    except Exception:
+        log.debug("Failed to kill an unready GRPC server process", exc_info=True)
+    _STATE.process = None
+    _STATE.port = None
+    _STATE.close_log()
+
+
+def _await_handshake(log_path, token):
+    try:
+        _STATE.port = _wait_for_listening_port(_STATE.process, log_path)
     except Exception:
         log.exception(
             "Dengjen GRPC server did not report a listening port; killing it.",
         )
-        try:
-            GRPC_SERVER_PROCESS.kill()
-        except Exception:
-            log.debug("Failed to kill an unready GRPC server process", exc_info=True)
-        GRPC_SERVER_PROCESS = None
-        DENGJEN_GRPC_SERVER_PORT = None
-        if SERVER_LOG_HANDLE is not None:
-            SERVER_LOG_HANDLE.close()
-            SERVER_LOG_HANDLE = None
+        _abandon_unready_server()
         return False
-    DENGJEN_GRPC_AUTH_TOKEN = token
-    globalVars.DENGJEN_GRPC_SERVER_PORT = DENGJEN_GRPC_SERVER_PORT
-    globalVars.GRPC_SERVER_PROCESS = GRPC_SERVER_PROCESS
+    _STATE.token = token
+    globalVars.DENGJEN_GRPC_SERVER_PORT = _STATE.port
+    globalVars.GRPC_SERVER_PROCESS = _STATE.process
     globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
     return True
 
 
+def _launch_server():
+    token = new_token()
+    env = _engine_environment(token)
+    log_path = _open_server_log()
+    if log_path is None or not _spawn_server(env):
+        return False
+    return _await_handshake(log_path, token)
+
+
+def _adopt_saved_server():
+    _STATE.port = globalVars.DENGJEN_GRPC_SERVER_PORT
+    _STATE.process = globalVars.GRPC_SERVER_PROCESS
+    _STATE.token = getattr(globalVars, "DENGJEN_GRPC_AUTH_TOKEN", None)
+
+
+def start_grpc_server():
+    if _saved_server_is_alive():
+        _adopt_saved_server()
+        return True
+    _clear_saved_server_state()
+    _release_previous_server()
+    if _vcruntime_missing():
+        _report_missing_vcruntime()
+        return False
+    return _launch_server()
+
+
+# --- RULE-045, 046: channel ----------------------------------------------------
+
+
 def _channel_interceptors():
-    if DENGJEN_GRPC_AUTH_TOKEN is None:
-        return None
-    return client_interceptors(DENGJEN_GRPC_AUTH_TOKEN)
+    return None if _STATE.token is None else client_interceptors(_STATE.token)
 
 
-async def _ensure_engine():
-    global CHANNEL, CHANNEL_PORT, CHANNEL_AUTH_TOKEN, DENGJEN_GRPC_SERVICE
-    grpc_server_exe = os.path.join(BIN_DIRECTORY, "dengjen-tts-grpc.exe")
-    await aio.run_in_executor(_reap_if_needed, grpc_server_exe)
-    if not start_grpc_server():
-        raise RuntimeError("Failed to start the Dengjen GRPC server")
-    port = DENGJEN_GRPC_SERVER_PORT
-    if CHANNEL is not None:
-        try:
-            # grpc.aio binds a channel to the loop that created it, so a channel
-            # outliving its loop has to be replaced rather than reused. A new
-            # helper has a new token, and the OS may reuse its port number, so the
-            # token decides whether the channel still belongs to this helper.
-            channel_loop = getattr(CHANNEL, "_loop", None)
-            if (
-                channel_loop is aio.ENGINE.event_loop
-                and aio.ENGINE.event_loop.is_running()
-                and CHANNEL_PORT == port
-                and CHANNEL_AUTH_TOKEN == DENGJEN_GRPC_AUTH_TOKEN
-            ):
-                return
-        except Exception:
-            log.debug("Failed to inspect the existing GRPC channel", exc_info=True)
-        try:
-            await CHANNEL.close()
-        except Exception:
-            log.debug("Failed to close the stale GRPC channel", exc_info=True)
-        CHANNEL = None
-        CHANNEL_PORT = None
-        DENGJEN_GRPC_SERVICE = None
-    # The helper binds IPv4 loopback only, and its token must not go through a proxy.
-    CHANNEL = grpc.aio.insecure_channel(
+def _channel_is_current(port):
+    if _STATE.channel is None:
+        return False
+    try:
+        loop = aio.ENGINE.event_loop
+        return (
+            getattr(_STATE.channel, "_loop", None) is loop
+            and loop.is_running()
+            and _STATE.channel_port == port
+            and _STATE.channel_token == _STATE.token
+        )
+    except Exception:
+        log.debug("Failed to inspect the existing GRPC channel", exc_info=True)
+        return False
+
+
+async def _close_channel_quietly(channel):
+    try:
+        await channel.close()
+    except Exception:
+        log.debug("Failed to close the stale GRPC channel", exc_info=True)
+
+
+async def _discard_channel():
+    channel, _STATE.channel = _STATE.channel, None
+    _STATE.channel_port = None
+    _STATE.service = None
+    if channel is not None:
+        await _close_channel_quietly(channel)
+
+
+def _open_channel(port):
+    _STATE.channel = grpc.aio.insecure_channel(
         f"127.0.0.1:{port}",
         interceptors=_channel_interceptors(),
         options=(("grpc.enable_http_proxy", 0),),
     )
-    CHANNEL_PORT = port
-    CHANNEL_AUTH_TOKEN = DENGJEN_GRPC_AUTH_TOKEN
-    DENGJEN_GRPC_SERVICE = DengjenGrpcStub(CHANNEL)
+    _STATE.channel_port = port
+    _STATE.channel_token = _STATE.token
+    _STATE.service = DengjenGrpcStub(_STATE.channel)
 
 
-initialize = aio.asyncio_coroutine_to_concurrent_future(_ensure_engine)
+async def _initialize():
+    _STATE.closing = False
+    await _ensure_engine()
+
+
+async def _ensure_engine():
+    await aio.run_in_executor(_reap_if_needed, _server_exe())
+    if not start_grpc_server():
+        raise RuntimeError("Failed to start the Dengjen GRPC server")
+    if _channel_is_current(_STATE.port):
+        return
+    await _discard_channel()
+    _open_channel(_STATE.port)
+
+
+initialize = aio.asyncio_coroutine_to_concurrent_future(_initialize)
 
 
 def close_channel():
-    """Close the aio channel on the loop that owns it.
-
-    Channel.close() is a coroutine whose internals walk the running loop's
-    task set, so it cannot be driven from another thread or a stopped loop.
-    """
-    global CHANNEL, CHANNEL_PORT, DENGJEN_GRPC_SERVICE
-    if CHANNEL is None:
-        CHANNEL_PORT = None
-        DENGJEN_GRPC_SERVICE = None
+    channel, _STATE.channel = _STATE.channel, None
+    _STATE.channel_port = None
+    _STATE.service = None
+    if channel is None:
         return
-    channel, CHANNEL = CHANNEL, None
-    CHANNEL_PORT = None
-    DENGJEN_GRPC_SERVICE = None
     loop = aio.ENGINE.event_loop
     if loop is None or not loop.is_running():
         log.debug("Discarding the GRPC channel: its event loop is gone")
@@ -473,92 +531,64 @@ def close_channel():
         log.debug("Failed to close the GRPC channel cleanly", exc_info=True)
 
 
-@atexit.register
-def terminate():
-    global GRPC_SERVER_PROCESS, DENGJEN_GRPC_SERVER_PORT, SERVER_LOG_HANDLE
-    DENGJEN_GRPC_SERVER_PORT = None
-    LOADED_VOICES.clear()
+# --- RULE-050: shutdown --------------------------------------------------------
+
+
+def _teardown_transport():
     try:
-        # Isolated from the process-kill below: a failure here must not skip
-        # it and leave the helper running with its state already cleared --
-        # the exact abandoned-helper condition this module reaps for.
-        try:
-            _cancel_relaunch()
-            close_channel()
-            aio.terminate()
-        except Exception:
-            log.debug("Failed to tear down the GRPC channel or aio loop", exc_info=True)
-        if GRPC_SERVER_PROCESS is not None and GRPC_SERVER_PROCESS.poll() is None:
-            GRPC_SERVER_PROCESS.terminate()
-            try:
-                GRPC_SERVER_PROCESS.wait(timeout=PROCESS_EXIT_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                log.warning("Dengjen GRPC helper did not exit during shutdown")
+        close_channel()
+        aio.terminate()
+    except Exception:
+        log.debug("Failed to tear down the GRPC channel or aio loop", exc_info=True)
+
+
+def _stop_process():
+    process = _STATE.process
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=PROCESS_EXIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        log.warning("Dengjen GRPC helper did not exit during shutdown")
+
+
+def terminate():
+    _STATE.closing = True
+    _STATE.port = None
+    try:
+        _cancel_relaunch()
+        _teardown_transport()
+        _stop_process()
     finally:
-        GRPC_SERVER_PROCESS = None
+        _STATE.process = None
+        _STATE.voices.clear()
         _clear_saved_server_state()
-        if SERVER_LOG_HANDLE is not None:
-            SERVER_LOG_HANDLE.close()
-            SERVER_LOG_HANDLE = None
+        _STATE.close_log()
+
+
+atexit.register(terminate)
+
+
+# --- RULE-048: readiness check -------------------------------------------------
 
 
 async def _clear_stale_server_state():
-    """Drop cached server/port/channel state after a failed readiness check.
-
-    start_grpc_server() caches the confirmed process and port in
-    globalVars once the server has bound and reported its port -- but a
-    server that was healthy at that point can still crash or hang later.
-    Without this, every later start_grpc_server() call would keep reusing
-    that same now-dead process and port forever, since its cache check
-    only looks at presence, not health.
-
-    Also clears CHANNEL/CHANNEL_PORT/DENGJEN_GRPC_SERVICE: initialize()
-    reuses a cached CHANNEL outright when its loop and CHANNEL_PORT both
-    still match -- leaving those set would have every later RPC call
-    reconnect to the dead port's channel even after a fresh subprocess
-    starts on a new one.
-
-    Called from check_grpc_server() -- the one place that actually
-    confirms the server is alive -- whenever that confirmation fails, so
-    the next initialize() call opens a fresh channel to a freshly spawned
-    subprocess instead. Awaits the channel's own close() directly (rather
-    than close_channel()'s thread-hop) because this always runs on the aio
-    loop already -- close_channel()'s run_coroutine_threadsafe().result()
-    would deadlock waiting on the very loop it's called from.
-    """
-    global \
-        GRPC_SERVER_PROCESS, \
-        DENGJEN_GRPC_SERVER_PORT, \
-        SERVER_LOG_HANDLE, \
-        CHANNEL, \
-        CHANNEL_PORT, \
-        DENGJEN_GRPC_SERVICE
-    process, GRPC_SERVER_PROCESS = GRPC_SERVER_PROCESS, None
-    DENGJEN_GRPC_SERVER_PORT = None
-    CHANNEL_PORT = None
-    DENGJEN_GRPC_SERVICE = None
-    channel, CHANNEL = CHANNEL, None
-    if channel is not None:
-        try:
-            await channel.close()
-        except Exception:
-            log.debug("Failed to close the stale GRPC channel", exc_info=True)
-    if hasattr(globalVars, "DENGJEN_GRPC_SERVER_PORT"):
-        del globalVars.DENGJEN_GRPC_SERVER_PORT
-    if hasattr(globalVars, "GRPC_SERVER_PROCESS"):
-        del globalVars.GRPC_SERVER_PROCESS
+    process, _STATE.process = _STATE.process, None
+    _STATE.port = None
+    await _discard_channel()
+    for name in ("DENGJEN_GRPC_SERVER_PORT", "GRPC_SERVER_PROCESS"):
+        if hasattr(globalVars, name):
+            delattr(globalVars, name)
     if process is not None:
         try:
             process.kill()
         except Exception:
             log.debug("Failed to kill an unready GRPC server process", exc_info=True)
-    if SERVER_LOG_HANDLE is not None:
-        SERVER_LOG_HANDLE.close()
-        SERVER_LOG_HANDLE = None
+    _STATE.close_log()
 
 
-@aio.asyncio_coroutine_to_concurrent_future
-async def check_grpc_server() -> str:
+async def _check_grpc_server() -> str:
     try:
         async with asyncio.timeout(SERVER_CHECK_TIMEOUT):
             return await get_dengjen_version()
@@ -567,31 +597,24 @@ async def check_grpc_server() -> str:
         raise
 
 
+check_grpc_server = aio.asyncio_coroutine_to_concurrent_future(_check_grpc_server)
+
+
 async def get_dengjen_version():
-    resp = await DENGJEN_GRPC_SERVICE.GetDengjenVersion(msgs.Empty())
-    return resp.version
+    return (await _STATE.service.GetDengjenVersion(msgs.Empty())).version
+
+
+# --- gRPC calls ----------------------------------------------------------------
 
 
 @aio.asyncio_coroutine_to_concurrent_future
 async def load_voice(config_path):
-    req = msgs.VoiceConfigLocation(path=config_path)
-    return await DENGJEN_GRPC_SERVICE.LoadVoice(req)
+    return await _STATE.service.LoadVoice(msgs.VoiceConfigLocation(path=config_path))
 
 
 @aio.asyncio_coroutine_to_concurrent_future
 async def get_synth_options(voice_id):
-    req = msgs.VoiceRef(voice_key=voice_id)
-    return await DENGJEN_GRPC_SERVICE.GetSynthesisOptions(req)
-
-
-def _synthesis_settings(speaker, length_scale, noise_scale, noise_w, parameters):
-    return msgs.SynthesisSettings(
-        speaker=speaker,
-        length_scale=length_scale,
-        noise_scale=noise_scale,
-        noise_w=noise_w,
-        parameters=parameters,
-    )
+    return await _STATE.service.GetSynthesisOptions(msgs.VoiceRef(voice_key=voice_id))
 
 
 def _to_synth_options(settings):
@@ -614,61 +637,87 @@ def _settings_request(
 ):
     return msgs.VoiceSynthesisSettings(
         voice_key=voice_id,
-        synthesis_options=_synthesis_settings(
-            speaker, length_scale, noise_scale, noise_w, parameters
+        synthesis_options=msgs.SynthesisSettings(
+            speaker=speaker,
+            length_scale=length_scale,
+            noise_scale=noise_scale,
+            noise_w=noise_w,
+            parameters=parameters,
         ),
     )
 
 
 @aio.asyncio_coroutine_to_concurrent_future
 async def set_synth_options(voice_id, **options):
-    req = _settings_request(voice_id, **options)
-    return await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(req)
+    request = _settings_request(voice_id, **options)
+    return await _STATE.service.SetSynthesisOptions(request)
 
 
-def _remember_voice(voice_key, config_path):
-    LOADED_VOICES[voice_key] = {"path": config_path, "options": {}}
+def _prosody(rate, volume, pitch, appended_silence_ms):
+    values = (rate, volume, pitch, appended_silence_ms)
+    if all(value is None for value in values):
+        return None
+    return msgs.ProsodyControls(
+        rate=rate,
+        volume=volume,
+        pitch=pitch,
+        appended_silence_ms=appended_silence_ms,
+    )
 
 
-def _remember_options(voice_key, options):
-    voice = LOADED_VOICES.get(voice_key)
-    if voice is not None:
-        voice["options"].update({k: v for k, v in options.items() if v is not None})
+async def speak(
+    voice_id,
+    text,
+    rate=None,
+    volume=None,
+    pitch=None,
+    appended_silence_ms=None,
+    streaming=False,
+):
+    request = msgs.SynthesisRequest(
+        voice_key=voice_id,
+        text=text,
+        prosody=_prosody(rate, volume, pitch, appended_silence_ms),
+    )
+    service = _STATE.service
+    stream = (
+        service.SynthesizeUtteranceRealtime
+        if streaming
+        else service.SynthesizeUtterance
+    )
+    async for response in stream(request):
+        yield response
+
+
+# --- RULE-049: one restart after the engine exits mid-session ------------------
 
 
 def _engine_exited():
+    process = _STATE.process
     try:
-        return (
-            GRPC_SERVER_PROCESS is not None and GRPC_SERVER_PROCESS.poll() is not None
-        )
+        return process is not None and process.poll() is not None
     except OSError:
         return False
 
 
-async def _replay_voice(voice_key, voice):
-    info = await DENGJEN_GRPC_SERVICE.LoadVoice(
-        msgs.VoiceConfigLocation(path=voice["path"])
-    )
-    if info.voice_key != voice_key:
-        raise RuntimeError(f"voice {voice_key} came back as {info.voice_key}")
-    if voice["options"]:
-        request = _settings_request(voice_key, **voice["options"])
-        await DENGJEN_GRPC_SERVICE.SetSynthesisOptions(request)
+async def _replay_voice(key, voice):
+    service = _STATE.service
+    info = await service.LoadVoice(msgs.VoiceConfigLocation(path=voice.path))
+    if info.voice_key != key:
+        raise RuntimeError(f"voice {key} came back as {info.voice_key}")
+    if voice.options:
+        await service.SetSynthesisOptions(_settings_request(key, **voice.options))
 
 
 async def _replay_voices():
-    """Reload each remembered voice; forget the ones that cannot be restored.
-
-    Returns the failure of each voice that could not be restored, by key.
-    """
     failures = {}
-    for voice_key, voice in dict(LOADED_VOICES).items():
+    for key, voice in dict(_STATE.voices).items():
         try:
-            await _replay_voice(voice_key, voice)
+            await _replay_voice(key, voice)
         except Exception as exc:
-            log.warning(f"Could not restore voice {voice_key}: {exc}")
-            LOADED_VOICES.pop(voice_key, None)
-            failures[voice_key] = exc
+            log.warning(f"Could not restore voice {key}: {exc}")
+            _STATE.voices.pop(key, None)
+            failures[key] = exc
     return failures
 
 
@@ -678,29 +727,15 @@ async def _relaunch():
 
 
 def _relaunch_task():
-    global RELAUNCH_TASK
     loop = asyncio.get_running_loop()
-    task = RELAUNCH_TASK
+    task = _STATE.relaunch
     if task is None or task.done() or task.get_loop() is not loop:
-        RELAUNCH_TASK = loop.create_task(_relaunch())
-    return RELAUNCH_TASK
-
-
-async def _recover(voice_id):
-    """Join the running relaunch, or start one.
-
-    A second relaunch started while one runs would reap the first one's helper.
-    Shielded so that one cancelled caller cannot cancel the relaunch the others
-    share or leave voices unloaded on the new helper.
-    Returns the failure of ``voice_id`` itself, or None.
-    """
-    failures = await asyncio.shield(_relaunch_task())
-    return failures.get(voice_id)
+        task = _STATE.relaunch = loop.create_task(_relaunch())
+    return task
 
 
 def _cancel_relaunch():
-    global RELAUNCH_TASK
-    task, RELAUNCH_TASK = RELAUNCH_TASK, None
+    task, _STATE.relaunch = _STATE.relaunch, None
     if task is None or task.done():
         return
     try:
@@ -709,14 +744,33 @@ def _cancel_relaunch():
         log.debug("The relaunch loop closed before the relaunch was cancelled")
 
 
+async def _recover(voice_id):
+    """Join the running relaunch or start one, then raise the replay failure of ``voice_id``.
+
+    A second relaunch started while one runs would reap the first one's helper.
+    """
+    if _STATE.closing:
+        raise RuntimeError("the add-on is shutting down")
+    failures = await asyncio.shield(_relaunch_task())
+    if voice_id in failures:
+        raise failures[voice_id]
+
+
+def _remember_voice(key, config_path):
+    _STATE.voices[key] = _RememberedVoice(config_path)
+
+
+def _remember_options(key, options):
+    voice = _STATE.voices.get(key)
+    if voice is not None:
+        voice.options.update({k: v for k, v in options.items() if v is not None})
+
+
 async def _restart_engine(cause, voice_id):
-    """Relaunch the helper and reload the remembered voices onto it."""
     try:
-        failure = await _recover(voice_id)
+        await _recover(voice_id)
     except Exception as exc:
-        failure = exc
-    if failure is not None:
-        raise SynthesisError(_with_espeak_hint(str(failure))) from cause
+        raise SynthesisError(_with_espeak_hint(str(exc))) from cause
 
 
 @aio.asyncio_coroutine_to_concurrent_future
@@ -731,79 +785,40 @@ def _load_voice_restarting_once(config_path):
         if not _engine_exited():
             raise
         log.warning("Dengjen GRPC server exited; restarting it to load the voice.")
-    restart_engine().result(timeout=STARTUP_TIMEOUT + CALL_TIMEOUT * len(LOADED_VOICES))
+    replay_wait = CALL_TIMEOUT * len(_STATE.voices)
+    restart_engine().result(timeout=STARTUP_TIMEOUT + replay_wait)
     return load_voice(config_path).result(timeout=CALL_TIMEOUT)
 
 
-async def speak(
-    voice_id,
-    text,
-    rate=None,
-    volume=None,
-    pitch=None,
-    appended_silence_ms=None,
-    streaming=False,
-):
-    speech_args = None
-    if any(v is not None for v in (rate, volume, pitch, appended_silence_ms)):
-        speech_args = msgs.ProsodyControls(
-            rate=rate,
-            volume=volume,
-            pitch=pitch,
-            appended_silence_ms=appended_silence_ms,
-        )
-    utterance = msgs.SynthesisRequest(
-        voice_key=voice_id,
-        text=text,
-        prosody=speech_args,
-    )
-    if streaming:
-        stream = DENGJEN_GRPC_SERVICE.SynthesizeUtteranceRealtime
-    else:
-        stream = DENGJEN_GRPC_SERVICE.SynthesizeUtterance
-    async for ret in stream(utterance):
-        yield ret
+# --- TTSBackend adapter (RULE-048, 049) ----------------------------------------
 
 
-async def bench(n=10000):
-    initialize()
-    t0 = time.perf_counter()
-    for _ in range(n):
-        await get_dengjen_version()
-    return time.perf_counter() - t0
+def _result(call, error_type, timeout):
+    try:
+        return call().result(timeout=timeout)
+    except Exception as exc:
+        raise error_type(str(exc)) from exc
 
 
 class DengjenGrpcBackend:
-    """TTSBackend adapter over this module's process-wide gRPC client state.
-
-    A thin facade: the gRPC channel and dengjen-tts-grpc.exe subprocess are
-    genuinely process-wide resources (one subprocess for the whole NVDA
-    process, regardless of how many SynthDriver instances come and go), so
-    this class delegates to the module-level functions/globals above rather
-    than duplicating that state per instance.
-    """
+    """Facade over the process-wide helper: one helper serves every driver instance."""
 
     def initialize(self):
-        try:
-            initialize().result(timeout=STARTUP_TIMEOUT)
-        except Exception as exc:
-            raise BackendUnavailableError(str(exc)) from exc
+        _result(initialize, BackendUnavailableError, STARTUP_TIMEOUT)
 
     def check_version(self):
         try:
             return check_grpc_server().result(timeout=STARTUP_TIMEOUT)
         except Exception:
-            log.warning(
-                "Dengjen GRPC server was not ready on the first attempt "
-                "(it did not report a port or answer the version handshake); "
-                "retrying once with a fresh subprocess.",
-                exc_info=True,
-            )
-            try:
-                initialize().result(timeout=STARTUP_TIMEOUT)
-                return check_grpc_server().result(timeout=STARTUP_TIMEOUT)
-            except Exception as exc:
-                raise BackendUnavailableError(str(exc)) from exc
+            log.warning(_RETRY_WARNING, exc_info=True)
+        return self._relaunch_and_check()
+
+    def _relaunch_and_check(self):
+        try:
+            initialize().result(timeout=STARTUP_TIMEOUT)
+            return check_grpc_server().result(timeout=STARTUP_TIMEOUT)
+        except Exception as exc:
+            raise BackendUnavailableError(str(exc)) from exc
 
     def shutdown(self):
         try:
@@ -826,17 +841,17 @@ class DengjenGrpcBackend:
         )
 
     def get_synth_options(self, backend_voice_id):
-        try:
-            opts = get_synth_options(backend_voice_id).result(timeout=CALL_TIMEOUT)
-        except Exception as exc:
-            raise VoiceLoadError(str(exc)) from exc
-        return _to_synth_options(opts)
+        options = _result(
+            lambda: get_synth_options(backend_voice_id), VoiceLoadError, CALL_TIMEOUT
+        )
+        return _to_synth_options(options)
 
     def set_synth_options(self, backend_voice_id, **kwargs):
-        try:
-            set_synth_options(backend_voice_id, **kwargs).result(timeout=CALL_TIMEOUT)
-        except Exception as exc:
-            raise VoiceLoadError(str(exc)) from exc
+        _result(
+            lambda: set_synth_options(backend_voice_id, **kwargs),
+            VoiceLoadError,
+            CALL_TIMEOUT,
+        )
         _remember_options(backend_voice_id, kwargs)
 
     async def synthesize(
@@ -861,9 +876,9 @@ class DengjenGrpcBackend:
         delivered = restarted = False
         while True:
             try:
-                async for ret in speak(**request):
+                async for response in speak(**request):
                     delivered = True
-                    yield ret.audio_bytes
+                    yield response.audio_bytes
                 return
             except Exception as exc:
                 if delivered or restarted or not _engine_exited():

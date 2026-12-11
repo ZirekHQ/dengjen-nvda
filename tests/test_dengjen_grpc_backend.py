@@ -196,9 +196,9 @@ def test_set_synth_options_forwards_parameters(monkeypatch):
 
 
 def test_synthesis_settings_puts_parameters_on_the_request():
-    settings = dengjen_grpc._synthesis_settings(
-        None, None, None, None, {"noise_scale_w": 0.7}
-    )
+    request = dengjen_grpc._settings_request("v1", parameters={"noise_scale_w": 0.7})
+    settings = request.synthesis_options
+    assert request.voice_key == "v1"
     assert dict(settings.parameters)["noise_scale_w"] == pytest.approx(0.7)
 
 
