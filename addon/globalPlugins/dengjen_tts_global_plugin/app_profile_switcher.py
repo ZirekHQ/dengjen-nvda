@@ -12,19 +12,25 @@ def _current_settings(names, synth) -> dict:
 class AppProfileSwitcher:
     """Keeps the user's own settings while an application's profile is applied.
 
-    An empty baseline means there is nothing to restore.
+    An empty baseline means there is nothing to restore. A baseline belongs to the
+    synthesizer it was read from, so a reloaded synthesizer starts afresh.
     """
 
     def __init__(self, profile_manager):
         self._profiles = profile_manager
         self._last_app = None
+        self._synth = None
         self._baseline = {}
 
-    def is_new_app(self, app: str) -> bool:
-        return bool(app) and app != self._last_app
+    def is_new_app(self, app: str, synth) -> bool:
+        return bool(app) and (app != self._last_app or synth is not self._synth)
 
     def focus(self, app: str, synth) -> None:
         """Switch to ``app``; after a failed switch the next focus event retries."""
+        if synth is not self._synth:
+            self._baseline = {}
+            self._synth = synth
+            self._last_app = None
         switched = self._switch(app, synth)
         self._last_app = app if switched else None
 

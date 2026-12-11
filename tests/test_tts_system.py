@@ -674,6 +674,46 @@ class TestDengjenVoiceBeginLoad:
         assert retry is not failed
         assert voice.is_loaded
 
+    def test_a_worker_that_cannot_start_fails_the_load_and_allows_a_retry(
+        self, tmp_path, monkeypatch
+    ):
+        backend = _GatedBackend()
+        backend.release.set()
+        voice = _unloaded_voice(backend, tmp_path)
+        real_start = threading.Thread.start
+
+        def refuse(thread):
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            voice.begin_load()
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+
+        voice.begin_load().result(timeout=5)
+        assert voice.is_loaded
+
+    def test_reading_a_prosody_value_waits_for_the_load(self, tmp_path):
+        backend = _GatedBackend()
+        backend.release.set()
+        voice = _unloaded_voice(backend, tmp_path)
+
+        voice.noise_scale = 0.3
+
+        assert voice.is_loaded
+        assert backend.set_synth_options_calls[-1][0] == voice.remote_id
+
+    def test_a_failed_load_leaves_no_config_path_behind(self, tmp_path):
+        backend = _GatedBackend()
+        backend.release.set()
+        backend.raise_on_load_voice(VoiceLoadError("corrupt"))
+        voice = _unloaded_voice(backend, tmp_path)
+        load = voice.begin_load()
+        with pytest.raises(VoiceLoadError):
+            load.result(timeout=5)
+
+        assert "config_path" not in vars(voice)
+
     def test_a_base_exception_in_the_worker_still_completes_the_future(
         self, tmp_path, monkeypatch
     ):

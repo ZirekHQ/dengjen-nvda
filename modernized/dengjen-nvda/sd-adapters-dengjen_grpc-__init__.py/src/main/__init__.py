@@ -47,6 +47,7 @@ PROCESS_EXIT_TIMEOUT = 3
 
 STATUS_ILLEGAL_INSTRUCTION = 0xC000001D
 ESPEAK_INIT_FAILURE = "Failed to initialize eSpeak-ng"
+# Only a complete line counts: a half-flushed line can hold a truncated port.
 _LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
 _EXIT_CODE_HINTS = {
     STATUS_ILLEGAL_INSTRUCTION: (
@@ -88,6 +89,7 @@ class _EngineState:
     service: object | None = None
     closing: bool = False
     voices: dict = field(default_factory=dict)
+    relaunch: asyncio.Task | None = None
 
     def close_log(self):
         handle, self.log_handle = self.log_handle, None
@@ -236,6 +238,8 @@ def _matches_grpc_exe(proc, grpc_server_exe):
 
 
 def _owned_by_this_process(proc):
+    # An in-process NVDA restart keeps the pid but loses globalVars, so our helper is
+    # one we failed to reconnect to; another live NVDA (the secure desktop) owns its own.
     parent = _lookup(proc.parent)
     return parent is not None and parent.pid == os.getpid()
 
@@ -483,6 +487,7 @@ async def _discard_channel():
 
 
 def _open_channel(port):
+    # The helper binds IPv4 loopback only, and its token must not go through a proxy.
     _STATE.channel = grpc.aio.insecure_channel(
         f"127.0.0.1:{port}",
         interceptors=_channel_interceptors(),
@@ -520,6 +525,7 @@ def close_channel():
     loop = aio.ENGINE.event_loop
     if loop is None or not loop.is_running():
         log.debug("Discarding the GRPC channel: its event loop is gone")
+        # A grpc.aio channel closes only on its own running loop; drop the coroutine.
         channel.close().close()
         return
     try:
@@ -556,6 +562,7 @@ def terminate():
     _STATE.closing = True
     _STATE.port = None
     try:
+        _cancel_relaunch()
         _teardown_transport()
         _stop_process()
     finally:
@@ -702,23 +709,63 @@ async def _replay_voice(key, voice):
     service = _STATE.service
     info = await service.LoadVoice(msgs.VoiceConfigLocation(path=voice.path))
     if info.voice_key != key:
-        raise RuntimeError(f"voice {key} came back from the engine as {info.voice_key}")
+        raise RuntimeError(f"voice {key} came back as {info.voice_key}")
     if voice.options:
         await service.SetSynthesisOptions(_settings_request(key, **voice.options))
 
 
-async def _replay_voices(voice_id):
-    failure = None
+async def _replay_voices():
+    failures = {}
     for key, voice in dict(_STATE.voices).items():
         try:
-            await _replay_voice(key, voice)
+            await asyncio.wait_for(_replay_voice(key, voice), CALL_TIMEOUT)
+        except TimeoutError:
+            log.warning(
+                f"Voice {key} did not reload in time; retrying it on the next restart"
+            )
+            failures[key] = TimeoutError(f"Voice {key} did not reload in time")
         except Exception as exc:
             log.warning(f"Could not restore voice {key}: {exc}")
             _STATE.voices.pop(key, None)
-            if key == voice_id:
-                failure = exc
-    if failure is not None:
-        raise failure
+            failures[key] = exc
+    return failures
+
+
+async def _relaunch():
+    await _ensure_engine()
+    return await _replay_voices()
+
+
+def _relaunch_task():
+    loop = asyncio.get_running_loop()
+    task = _STATE.relaunch
+    if task is None or task.done() or task.get_loop() is not loop:
+        task = _STATE.relaunch = loop.create_task(_relaunch())
+    return task
+
+
+def _cancel_relaunch():
+    task, _STATE.relaunch = _STATE.relaunch, None
+    if task is None or task.done():
+        return
+    try:
+        task.get_loop().call_soon_threadsafe(task.cancel)
+    except RuntimeError:
+        log.debug("The relaunch loop closed before the relaunch was cancelled")
+
+
+async def _recover(voice_id):
+    """Join the running relaunch or start one, then raise the replay failure of ``voice_id``.
+
+    A second relaunch started while one runs would reap the first one's helper.
+    The shield keeps one cancelled caller from cancelling the relaunch the others
+    share, which would leave voices unloaded on the new helper.
+    """
+    if _STATE.closing:
+        raise RuntimeError("the add-on is shutting down")
+    failures = await asyncio.shield(_relaunch_task())
+    if voice_id in failures:
+        raise failures[voice_id]
 
 
 def _remember_voice(key, config_path):
@@ -733,12 +780,26 @@ def _remember_options(key, options):
 
 async def _restart_engine(cause, voice_id):
     try:
-        if _STATE.closing:
-            raise RuntimeError("the add-on is shutting down")
-        await _ensure_engine()
-        await _replay_voices(voice_id)
+        await _recover(voice_id)
     except Exception as exc:
         raise SynthesisError(_with_espeak_hint(str(exc))) from cause
+
+
+@aio.asyncio_coroutine_to_concurrent_future
+async def restart_engine():
+    await _recover(None)
+
+
+def _load_voice_restarting_once(config_path):
+    try:
+        return load_voice(config_path).result(timeout=CALL_TIMEOUT)
+    except Exception:
+        if not _engine_exited():
+            raise
+        log.warning("Dengjen GRPC server exited; restarting it to load the voice.")
+    replay_wait = CALL_TIMEOUT * len(_STATE.voices)
+    restart_engine().result(timeout=STARTUP_TIMEOUT + replay_wait)
+    return load_voice(config_path).result(timeout=CALL_TIMEOUT)
 
 
 # --- TTSBackend adapter (RULE-048, 049) ----------------------------------------
@@ -778,7 +839,10 @@ class DengjenGrpcBackend:
             raise BackendUnavailableError(str(exc)) from exc
 
     def load_voice(self, config_path):
-        info = _result(lambda: load_voice(config_path), VoiceLoadError, CALL_TIMEOUT)
+        try:
+            info = _load_voice_restarting_once(config_path)
+        except Exception as exc:
+            raise VoiceLoadError(str(exc)) from exc
         _remember_voice(info.voice_key, config_path)
         return LoadedVoice(
             backend_voice_id=info.voice_key,

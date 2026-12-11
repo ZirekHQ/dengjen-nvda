@@ -32,6 +32,11 @@ def parse_percent(text: str) -> int | None:
     return max(0, min(100, value))
 
 
+def is_percent_text(text: str) -> bool:
+    """Report whether `text` is empty, which clears the setting, or an integer."""
+    return not text.strip() or parse_percent(text) is not None
+
+
 def field_text(value: Any) -> str:
     return "" if value is None else str(value)
 

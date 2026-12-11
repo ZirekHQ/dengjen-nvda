@@ -38,6 +38,7 @@ sys.modules.setdefault(
     types.SimpleNamespace(
         log=types.SimpleNamespace(
             info=lambda *a, **k: None,
+            warning=lambda *a, **k: None,
             error=lambda *a, **k: None,
             debug=lambda *a, **k: None,
             exception=lambda *a, **k: None,
@@ -68,6 +69,7 @@ sys.modules.setdefault("dengjen_neural_voices", _dengjen_pkg)
 from dengjen_neural_voices import aio
 from dengjen_neural_voices.adapters import dengjen_grpc
 from dengjen_neural_voices.adapters.dengjen_grpc import DengjenGrpcBackend
+from dengjen_neural_voices.ports.tts_backend import SynthesisError, VoiceLoadError
 
 VOICE_KEY = "vi_VN-vivos-x_low"
 VOICE_FILES_BASE_URL = (
@@ -206,3 +208,145 @@ def test_an_utterance_after_the_helper_was_killed_restarts_it_and_still_speaks(
         assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
     finally:
         own_backend.shutdown()
+
+
+@pytest.fixture
+def own_backend():
+    fresh = DengjenGrpcBackend()
+    fresh.initialize()
+    yield fresh
+    fresh.shutdown()
+
+
+@pytest.fixture
+def engine_exe_missing():
+    exe = os.path.join(dengjen_grpc.BIN_DIRECTORY, "dengjen-tts-grpc.exe")
+    hidden = f"{exe}.off"
+
+    def hide():
+        os.replace(exe, hidden)
+
+    yield hide
+    if os.path.exists(hidden):
+        os.replace(hidden, exe)
+
+
+def _kill_helper():
+    dead = dengjen_grpc.GRPC_SERVER_PROCESS
+    dead.kill()
+    dead.wait(timeout=10)
+    return dead
+
+
+def test_rule049_check_version_after_the_helper_was_killed_restarts_it(own_backend):
+    dead = _kill_helper()
+
+    assert own_backend.check_version().strip()
+    assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
+
+
+def test_rule049_load_voice_after_the_helper_was_killed_restarts_it(
+    own_backend, downloaded_voice
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    _kill_helper()
+
+    assert own_backend.load_voice(downloaded_voice).backend_voice_id == voice_id
+    assert _speak_once(own_backend, voice_id)
+
+
+def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(
+    own_backend, downloaded_voice, engine_exe_missing
+):
+    own_backend.load_voice(downloaded_voice)
+    _kill_helper()
+    engine_exe_missing()
+
+    with pytest.raises(VoiceLoadError, match="Failed to start"):
+        own_backend.load_voice(downloaded_voice)
+
+
+def test_rule049_a_restart_that_fails_reaches_the_caller_as_a_synthesis_error(
+    own_backend, downloaded_voice, engine_exe_missing
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    _kill_helper()
+    engine_exe_missing()
+
+    with pytest.raises(SynthesisError):
+        _speak_once(own_backend, voice_id)
+
+
+def _count_relaunches(monkeypatch):
+    relaunches = []
+    real_ensure_engine = dengjen_grpc._ensure_engine
+
+    async def counted():
+        relaunches.append(None)
+        await real_ensure_engine()
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", counted)
+    return relaunches
+
+
+def _kill_helper_after_recovery(monkeypatch):
+    real_recover = dengjen_grpc._recover
+
+    async def recover_then_die(voice_id):
+        failure = await real_recover(voice_id)
+        _kill_helper()
+        return failure
+
+    monkeypatch.setattr(dengjen_grpc, "_recover", recover_then_die)
+
+
+def test_rule049_a_helper_that_dies_again_after_its_restart_fails_the_utterance(
+    own_backend, downloaded_voice, monkeypatch
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    relaunches = _count_relaunches(monkeypatch)
+    _kill_helper_after_recovery(monkeypatch)
+    _kill_helper()
+
+    with pytest.raises(SynthesisError):
+        _speak_once(own_backend, voice_id)
+    assert len(relaunches) == 1
+
+
+_LONG_TEXT = " ".join(["This sentence keeps the engine busy for a while."] * 40)
+
+
+def _speak_killing_the_helper_after_the_first_chunk(backend, loaded):
+    @aio.asyncio_coroutine_to_concurrent_future
+    async def _collect():
+        chunks = []
+        stream = backend.synthesize(
+            loaded.backend_voice_id,
+            _LONG_TEXT,
+            None,
+            None,
+            None,
+            None,
+            loaded.supports_streaming_output,
+        )
+        async for chunk in stream:
+            if not chunks:
+                _kill_helper()
+            chunks.append(chunk)
+        return chunks
+
+    return _collect().result(timeout=CALL_TIMEOUT * 3)
+
+
+def test_rule049_a_helper_killed_during_audio_fails_that_utterance_without_a_restart(
+    own_backend, downloaded_voice, monkeypatch
+):
+    loaded = own_backend.load_voice(downloaded_voice)
+    relaunches = _count_relaunches(monkeypatch)
+
+    with pytest.raises(SynthesisError):
+        _speak_killing_the_helper_after_the_first_chunk(own_backend, loaded)
+    assert relaunches == []
+
+    assert _speak_once(own_backend, loaded.backend_voice_id)
+    assert len(relaunches) == 1

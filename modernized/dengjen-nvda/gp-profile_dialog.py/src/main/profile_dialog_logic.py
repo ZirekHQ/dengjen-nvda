@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from dengjen_neural_voices.domain import voice_metadata
+from dengjen_neural_voices.voice_migration import STAGING_SUFFIX
 from logHandler import log
 
-_IMPORT_STAGING_SUFFIX = ".importing"
 _SETTINGS_THE_DIALOG_CANNOT_EDIT = ("variant", "speaker")
 
 
@@ -32,6 +32,11 @@ def parse_percent(text: str) -> int | None:
     return max(0, min(100, value))
 
 
+def is_percent_text(text: str) -> bool:
+    """Report whether `text` is empty, which clears the setting, or an integer."""
+    return not text.strip() or parse_percent(text) is not None
+
+
 def field_text(value: Any) -> str:
     return "" if value is None else str(value)
 
@@ -43,10 +48,10 @@ def voice_choices(installed: Sequence[str], saved: str) -> list[str]:
 
 
 def _is_voice_folder(folder: Path) -> bool:
-    if not folder.is_dir() or folder.name.endswith(_IMPORT_STAGING_SUFFIX):
+    if not folder.is_dir() or folder.name.endswith(STAGING_SUFFIX):
         return False
     try:
-        voice_metadata.read_or_migrate(folder)
+        voice_metadata.read(folder)
     except ValueError:
         return False
     except OSError:
@@ -56,9 +61,9 @@ def _is_voice_folder(folder: Path) -> bool:
 
 
 def installed_voice_ids(directories: Iterable[str]) -> list[str]:
-    """Return the sorted ids of the voices the synth driver would list.
+    """Return sorted standard voice ids (`+RT` removed) for folders the synth driver loads.
 
-    Like the driver, writes a missing `voice.json` into a voice folder.
+    Never writes to a voice folder.
     """
     return sorted(
         {

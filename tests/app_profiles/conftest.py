@@ -59,6 +59,8 @@ def load(nvda):
         del sys.modules[name]
 
     def import_store():
+        for name in _own_modules():
+            del sys.modules[name]
         _install_empty_packages()
         return importlib.import_module(ADAPTER).app_profile_manager
 

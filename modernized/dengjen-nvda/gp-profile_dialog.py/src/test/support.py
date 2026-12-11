@@ -16,7 +16,13 @@ LEGACY_ADDON = Path(
 )
 NEW_DIR = Path(os.environ.get("PROFILE_DIALOG_IMPL") or HERE.parent / "main")
 GP_DIR = LEGACY_ADDON / "globalPlugins/dengjen_tts_global_plugin"
-SYNTH_DIR = LEGACY_ADDON / "synthDrivers/dengjen_neural_voices"
+SYNTH_DIRS = {
+    "legacy": LEGACY_ADDON / "synthDrivers/dengjen_neural_voices",
+    "new": Path(
+        os.environ.get("PROFILE_DIALOG_SYNTH")
+        or HERE.parents[4] / "addon/synthDrivers/dengjen_neural_voices"
+    ),
+}
 
 PKG = "pd_pkg"
 SYNTH_PKG = "dengjen_neural_voices"
@@ -129,11 +135,15 @@ def _stub_nvda(monkeypatch, env):
 
 
 def _stub_synth_package(monkeypatch, env, kind):
-    """Only the manager's home for this implementation exists, so a wrong import fails."""
-    _package(monkeypatch, SYNTH_PKG, SYNTH_DIR)
-    _package(monkeypatch, f"{SYNTH_PKG}.domain", SYNTH_DIR / "domain")
-    _package(monkeypatch, f"{SYNTH_PKG}.adapters", SYNTH_DIR / "adapters")
-    _package(monkeypatch, f"{SYNTH_PKG}.adapters.nvda", SYNTH_DIR / "adapters/nvda")
+    """Each implementation gets the synth package it ships with.
+
+    Only the manager's home for this implementation exists, so a wrong import fails.
+    """
+    synth_dir = SYNTH_DIRS[kind]
+    _package(monkeypatch, SYNTH_PKG, synth_dir)
+    _package(monkeypatch, f"{SYNTH_PKG}.domain", synth_dir / "domain")
+    _package(monkeypatch, f"{SYNTH_PKG}.adapters", synth_dir / "adapters")
+    _package(monkeypatch, f"{SYNTH_PKG}.adapters.nvda", synth_dir / "adapters/nvda")
     if kind == "new":
         _stub(monkeypatch, MANAGER_MODULES["legacy"])
     _stub(monkeypatch, MANAGER_MODULES[kind], app_profile_manager=env.manager)

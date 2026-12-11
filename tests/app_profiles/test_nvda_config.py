@@ -84,6 +84,13 @@ def test_names_are_lowercased_on_every_method(manager, nvda):
     assert nvda.stored() == {}
 
 
+def test_writing_a_name_in_another_case_updates_the_same_profile(manager, nvda):
+    manager.set_profile("firefox", rate=40, voice="v")
+    manager.set_profile("FireFox", rate=50)
+    assert nvda.stored() == {"firefox": {"rate": 50, "voice": "v"}}
+    assert manager.list_profiles() == [("firefox", {"rate": 50, "voice": "v"})]
+
+
 def test_names_are_not_stripped(manager):
     manager.set_profile(" a.exe", rate=10)
     assert manager.get_profile("a.exe") == {}
@@ -308,6 +315,7 @@ def test_none_swallows_a_dirty_marking_error(manager, nvda):
     nvda.conf._markWriteProfileDirty = raiser(RuntimeError("read only"))
     manager.set_profile("a.exe", voice=None)
     assert nvda.stored() == {"a.exe": {"rate": 5}}
+    assert nvda.log.calls[-1][1] == ("Dengjen: could not mark the write profile dirty",)
 
 
 def test_none_swallows_an_update_section_error(manager, nvda):
@@ -357,7 +365,13 @@ def test_delete_swallows_a_dirty_marking_error(manager, nvda):
     nvda.conf._markWriteProfileDirty = raiser(RuntimeError("read only"))
     assert manager.delete_profile("a.exe") is None
     assert nvda.stored() == {}
-    assert nvda.log.calls == []
+    assert nvda.log.calls == [
+        (
+            "debug",
+            ("Dengjen: could not mark the write profile dirty",),
+            {"exc_info": True},
+        )
+    ]
 
 
 def test_delete_swallows_an_update_section_error(manager, nvda):
@@ -366,7 +380,11 @@ def test_delete_swallows_an_update_section_error(manager, nvda):
     assert manager.delete_profile("a.exe") is None
     assert nvda.stored() == {}
     assert manager.list_profiles() == []
-    assert nvda.log.calls == []
+    assert nvda.log.calls[0] == (
+        "debug",
+        ("Dengjen: could not read the update section",),
+        {"exc_info": True},
+    )
 
 
 def test_delete_skips_a_broken_profile(manager, nvda):

@@ -45,6 +45,7 @@ class Menu:
         self.destroyed.append(item)
 
     def choose(self, item):
+        assert item not in self.destroyed, "menu item was removed"
         [handler] = [h for _, h, source in self.bindings if source is item]
         handler(object())
 
@@ -90,6 +91,8 @@ class Action:
         self.failing = False
 
     def register(self, handler):
+        if handler in self.handlers():
+            return
         ref = weakref.WeakMethod if hasattr(handler, "__self__") else weakref.ref
         self._refs.append(ref(handler))
 
@@ -118,6 +121,8 @@ class Executor:
     def run(self):
         queued, self.queued = self.queued, []
         for future, call in queued:
+            if not future.set_running_or_notify_cancel():
+                continue
             try:
                 future.set_result(call())
             except Exception as error:

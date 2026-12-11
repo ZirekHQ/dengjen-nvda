@@ -19,7 +19,8 @@ scripts/vm-e2e.sh tests_e2e/test_x.py -k name -s    # any pytest args
 
 Get the VMX path and password from the user's handoff notes or ask; do not
 write them into the repo. Optional env: `DENGJEN_VM_USER` (default `ali`),
-`DENGJEN_VM_REPO`, `DENGJEN_VM_TIMEOUT` (seconds, default 1500).
+`DENGJEN_VM_REPO`, `DENGJEN_VM_TIMEOUT` (seconds, default 1500),
+`DENGJEN_VM_MAX_CPU_PRESSURE` (percent, default 10).
 
 The exit code is pytest's. Untracked test files run, so a throwaway probe test in
 `tests_e2e/` needs no commit.
@@ -44,6 +45,10 @@ The exit code is pytest's. Untracked test files run, so a throwaway probe test i
   exits 1 without running anything.
 - After roughly ten runs the guest starts showing an nvdaHelper "Error registering focus win Event hook"
   dialog and the no-voice modal never appears. Reboot the guest (`vmrun reset soft`), then log in on the console again.
+- Other host jobs (fuzzers, builds, IDE indexers) starve the VM's CPUs, and latency
+  tests then fail by up to 2x. The script prints host CPU pressure (`/proc/pressure/cpu`,
+  `some avg60`) before and after each run. It refuses a latency run (an argument
+  containing `latency`, or all of `tests_contract/`) above `DENGJEN_VM_MAX_CPU_PRESSURE`.
 - If a result contradicts GitHub's Windows CI, trust CI: the VM drifts across
   restarts and re-logins. First check the baseline
   (`-k "install_is_two_phase or no_voice_modal"`); if existing tests fail the

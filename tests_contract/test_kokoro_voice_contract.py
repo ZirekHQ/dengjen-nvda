@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import types
+import urllib.request
 
 import espeakng_loader
 import pytest
@@ -121,3 +122,34 @@ class TestKokoroVoiceContract:
         assert _first_chunk().result(timeout=CALL_TIMEOUT), (
             "expected a non-empty audio chunk"
         )
+
+
+# No other contract test loads this voice, so its load is always a first load.
+PIPER_VOICE_KEY = "en_US-lessac-low"
+PIPER_VOICE_BASE_URL = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/low"
+)
+DOWNLOAD_TIMEOUT = 120
+
+
+@pytest.fixture(scope="session")
+def unused_piper_voice(tmp_path_factory):
+    voice_dir = tmp_path_factory.mktemp("piper_after_kokoro")
+    for suffix in (".onnx", ".onnx.json"):
+        url = f"{PIPER_VOICE_BASE_URL}/{PIPER_VOICE_KEY}{suffix}"
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+            (voice_dir / f"{PIPER_VOICE_KEY}{suffix}").write_bytes(response.read())
+    return str(voice_dir / f"{PIPER_VOICE_KEY}.onnx.json")
+
+
+@pytest.mark.xfail(
+    reason="ZirekHQ/dengjen#716: a Piper load after Kokoro speech takes about "
+    "10.5 s, past the adapter's 10 s load timeout; how slow depends on the machine",
+    strict=False,
+)
+def test_a_piper_voice_loads_after_a_kokoro_voice_has_spoken(
+    backend, loaded_voice, unused_piper_voice
+):
+    loaded = backend.load_voice(unused_piper_voice)
+
+    assert loaded.backend_voice_id

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+from typing import ClassVar
 
 from languageHandler import normalizeLanguage
 
@@ -148,12 +149,14 @@ class _ProsodyOption:
         profile = profile_for(voice.model_type)
         if self._name not in profile.tunable:
             return None
+        voice.load()
         options = voice.backend.get_synth_options(voice.remote_id)
         return profile.read(options, self._name)
 
     def __set__(self, voice, value: float):
         profile = profile_for(voice.model_type)
         if self._name in profile.tunable:
+            voice.load()
             voice.backend.set_synth_options(
                 voice.remote_id, **profile.write_kwargs(self._name, value)
             )
@@ -180,9 +183,9 @@ class DengjenVoice:
         default=None, init=False, repr=False, compare=False
     )
 
-    noise_scale = _ProsodyOption()
-    length_scale = _ProsodyOption()
-    noise_w = _ProsodyOption()
+    noise_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    length_scale: ClassVar[_ProsodyOption] = _ProsodyOption()
+    noise_w: ClassVar[_ProsodyOption] = _ProsodyOption()
 
     # RULE-034
     @classmethod
@@ -228,12 +231,17 @@ class DengjenVoice:
         return self.__dict__[name]
 
     def _start_load_thread(self, future: Future) -> None:
-        threading.Thread(
+        worker = threading.Thread(
             target=self._run_load,
             args=(future,),
             name="dengjen-voice-load",
             daemon=True,
-        ).start()
+        )
+        try:
+            worker.start()
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
 
     def _run_load(self, future: Future) -> None:
         try:
@@ -246,8 +254,10 @@ class DengjenVoice:
             future.set_result(None)
 
     def _load_blocking(self) -> None:
-        self.config_path = self._find_config_path()
-        self._apply_loaded(self.backend.load_voice(str(self.config_path)))
+        config_path = self._find_config_path()
+        loaded = self.backend.load_voice(str(config_path))
+        self.config_path = config_path
+        self._apply_loaded(loaded)
 
     def _find_config_path(self) -> Path:
         candidates = (

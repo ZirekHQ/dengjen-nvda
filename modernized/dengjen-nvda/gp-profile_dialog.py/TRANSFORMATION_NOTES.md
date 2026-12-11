@@ -31,23 +31,35 @@ VM. NVDA and the profile store were faked: nothing here ran inside NVDA.
 
 ## Deliberate deviations
 
-Approved in the plan (2026-12-08):
+Approved in the plan (2026-12-08) and accepted again by the user on 2026-12-09, with
+items 3 and 4 changed as written below:
 
 1. A name starting `__` shows "The application name cannot start with two underscores."
    and the dialog stays open. The old code deleted the old profile and saved nothing.
-2. A rename keeps `variant` and `speaker`. On a rename onto an existing name, the
-   renamed profile's values replace the target's.
-3. A saved voice that is not in the list stays listed (at the end) and selected.
+2. A rename keeps `variant` and `speaker`. On a rename onto an existing name that the
+   user confirms (item 5), the renamed profile's values replace the target's.
+3. A saved voice that is not in the list stays listed (at the end) and selected, shown
+   as `<voice> (not installed)`. Saving keeps the plain voice id.
 4. Without the Dengjen synth, only folders the driver would load are listed (valid
-   `voice.json` or a `lang-name-quality` name, not `*.importing`). As the driver does,
-   this writes a missing or broken `voice.json`.
+   `voice.json` or a `lang-name-quality` name, not `*.importing`). The scan only reads;
+   it never writes a `voice.json` (`voice_metadata.read`).
+
+Approved by the user on 2026-12-10 (review follow-ups):
+
+5. Add or rename onto another existing name asks first. "No" changes nothing and keeps
+   the edit dialog's values unsaved; "Yes" merges as before. A rename that changes only
+   the letter case does not ask. The rename saves the new name first and deletes the
+   old one after, so a failed save loses nothing.
+6. Rate, volume or pitch that is not empty or a whole number shows an error and the
+   dialog stays open. The old code saved such a field as empty.
 
 Also:
 
 - The dialog imports `app_profile_manager` from `adapters/nvda/profile_store`.
 - The edit dialog reads the voice list once, before building the controls.
-
-Kept on purpose: add or rename onto an existing name merges without asking.
+- The test harness loads the legacy synth package for the old code and the shipped one
+  (`addon/synthDrivers/dengjen_neural_voices`, or `PROFILE_DIALOG_SYNTH`) for the new
+  code, so the new run uses the shipped `voice_metadata.read` and `STAGING_SUFFIX`.
 
 ## Not migrated
 
@@ -56,15 +68,22 @@ by public functions in `profile_dialog_logic`.
 
 ## Proof
 
-- Tests: 239 passed (132 on the new code, 107 on the old), 25 deselected:
-  `test-results/junit.xml`. `equivalence cases executed: 239`.
-- The 25 tests of the four changes all fail on the old code.
-- Canary: upper limit in `parse_percent` 100 → 99 → 10 tests failed.
-- Old/new comparison: 16 cases, 12 same, 4 differ, 0 missing; self-check passed.
-  The 4 are `reserved-name`, `rename-variant`, `unlisted-voice` and
-  `disk-odd-folders`, one per change. **No person has accepted them yet**, so
-  `compare.py` reports NOT PROVEN. Files:
-  `analysis/dengjen-nvda/equivalence/gp-profile_dialog.py/`.
+- Tests (2026-12-10, Windows VM, real wxPython): 236 passed, 36 failed. The new code
+  passes all 136. The old code passes 100; the 36 failures are exactly the
+  `intended_change` tests, which all fail on the old code.
+- The merge and number characterization tests that pinned the old behavior were
+  replaced by `intended_change` tests for approved items 3 and 4. Three tests that
+  also pass on the old code moved from `test_intended_changes.py` to the
+  characterization modules.
+- Canary (2026-12-08): upper limit in `parse_percent` 100 → 99 → 10 tests failed.
+- Old/new comparison (2026-12-10): 19 cases, 10 same, 9 differ, 0 missing; self-check
+  passed. The user (austek) approved `reserved-name`, `rename-variant`,
+  `unlisted-voice` and `disk-odd-folders` on 2026-12-09. `numbers`,
+  `add-onto-existing`, `add-onto-existing-yes`, `rename-onto-existing` and
+  `rename-plain` (call order only) come from follow-up items 5 and 6; the user
+  approved them on 2026-12-10. Fresh inputs F02, F08, F12 and F19 differ for the same
+  reasons and are approved the same way. `compare.py` reports PROVEN.
+  Files: `analysis/dengjen-nvda/equivalence/gp-profile_dialog.py/`.
 
 Harness changes after the first old-code run: a dialog accept or cancel is now detected
 by the dialog hiding (a modeless wx dialog gets no return code). After the review, one
@@ -102,7 +121,6 @@ The two code fixes came after the review and had no second independent review.
 - Update `tests_gui/test_profile_dialog.py`: it uses the removed private helpers.
 - Add Linux tests under `tests/` for `profile_dialog_logic` (AGENTS.md).
 - Add the new message to the translation template (`scons pot`).
-- Give the `.importing` rule one home in `domain/voice_metadata` and the `__` rule one
-  public function in `domain/app_profiles`. The driver on `origin/main` does not skip
-  `*.importing` yet.
-- Ask whether add or rename onto an existing name should ask first (not in Q25).
+- Give the `__` rule one public function in `domain/app_profiles`. Done for
+  `.importing`: the scan uses `voice_migration.STAGING_SUFFIX`.
+- Done: add or rename onto an existing name asks first (item 5).

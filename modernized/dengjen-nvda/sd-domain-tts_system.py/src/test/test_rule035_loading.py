@@ -308,6 +308,37 @@ def test_rule035_base_exception_reaches_waiters_and_allows_retry(
     assert voice.is_loaded is True
 
 
+@pytest.mark.intended_change
+def test_rule035_a_worker_that_cannot_start_fails_the_load_and_allows_a_retry(
+    make_voice, backend, monkeypatch
+):
+    voice = make_voice(voice_backend=backend)
+    real_start = threading.Thread.start
+
+    def refuse(thread):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        voice.begin_load()
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+
+    voice.begin_load().result(TIMEOUT)
+
+    assert voice.is_loaded is True
+
+
+@pytest.mark.intended_change
+def test_rule035_a_failed_load_leaves_no_config_path_behind(make_voice, make_backend):
+    backend = make_backend(load_errors=[port.VoiceLoadError("corrupt")])
+    voice = make_voice(voice_backend=backend)
+
+    with pytest.raises(port.VoiceLoadError):
+        voice.load()
+
+    assert "config_path" not in vars(voice)
+
+
 @pytest.mark.parametrize("files", [(), ("voice.json",), ("model.onnx",)])
 def test_rule035_folder_without_a_config_raises_runtime_error(
     files, make_voice, backend

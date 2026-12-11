@@ -139,10 +139,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def event_gainFocus(self, obj, next_handler):
         try:
             app = _app_name(obj)
-            if self._app_profiles.is_new_app(app):
-                synth = _get_dengjen_synth()
-                if synth is not None:
-                    self._app_profiles.focus(app, synth)
+            synth = _get_dengjen_synth()
+            if synth is not None and self._app_profiles.is_new_app(app, synth):
+                self._app_profiles.focus(app, synth)
         except Exception:
             log.debug("Failed handling focus change for app profile", exc_info=True)
         next_handler()

@@ -25,10 +25,18 @@ def _settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _is_unavailable(voice: str, synth: Any) -> bool:
+    available = getattr(synth, "availableVoices", None)
+    return available is not None and voice not in available
+
+
 def _apply_names(profile: Mapping[str, Any], synth: Any) -> None:
     voice = profile.get("voice")
     if voice and synth.voice != voice:
-        synth.voice = voice
+        if _is_unavailable(voice, synth):
+            log.debug(f"Dengjen: app profile voice {voice!r} is not installed")
+        else:
+            synth.voice = voice
     for setting in ("variant", "speaker"):
         if value := profile.get(setting):
             setattr(synth, setting, value)
@@ -40,15 +48,17 @@ def _apply_numbers(profile: Mapping[str, Any], synth: Any) -> None:
         if value is None:
             continue
         try:
-            setattr(synth, setting, max(0, min(100, int(value))))
+            number = max(0, min(100, int(value)))
         except (ValueError, TypeError):
             log.debug(
                 f"Dengjen: invalid {setting} in app profile: %r", value, exc_info=True
             )
+            continue
+        setattr(synth, setting, number)
 
 
 class AppProfileManager:
-    """Reads, writes and applies per-application voice settings (RULE-037)."""
+    """Reads, writes and applies per-application voice settings."""
 
     def __init__(self, store: ProfileStore):
         self._store = store
@@ -75,7 +85,12 @@ class AppProfileManager:
         )
 
     def apply_profile_dict(self, profile: Mapping[str, Any], synth_driver: Any) -> bool:
-        """Apply a profile; False when it is empty or the synthesizer fails."""
+        """Apply a profile; False when it is empty or the synthesizer fails.
+
+        A saved voice is skipped, so the driver keeps its voice, when the synthesizer
+        exposes `availableVoices` and does not list it. A number that cannot be read is logged and skipped. Any error the
+        synthesizer raises while setting a value stops the apply and returns False.
+        """
         if not profile:
             return False
         try:

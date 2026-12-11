@@ -115,6 +115,28 @@ class TestEditProfileDialog:
         finally:
             dlg.Destroy()
 
+    def test_on_ok_with_no_voice_selected_saves_no_voice(self, nvda_gui, monkeypatch):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", lambda: ["v_a"])
+        dlg = DengjenEditProfileDialog(nvda_gui, "app.exe", {"voice": "v_a"})
+        try:
+            dlg.voice_choice.SetSelection(wx.NOT_FOUND)
+            dlg._on_ok(MagicMock())
+            assert dlg.get_result()[1]["voice"] is None
+        finally:
+            dlg.Destroy()
+
+    def test_on_ok_rejects_a_number_that_is_not_whole(self, nvda_gui):
+        dlg = DengjenEditProfileDialog(nvda_gui, "app.exe", {"rate": 60})
+        try:
+            dlg.rate_ctrl.SetValue("fast")
+            evt = wx.CommandEvent(wx.EVT_BUTTON.typeId, wx.ID_OK)
+            dlg._on_ok(evt)
+            assert gui.messageBox.called
+            assert not evt.GetSkipped()
+            assert dlg.get_result()[1] == {"rate": 60}
+        finally:
+            dlg.Destroy()
+
     def test_on_ok_populates_profile_and_skips(self, nvda_gui, monkeypatch):
         monkeypatch.setattr(
             profile_dialog, "_available_voice_ids", lambda: ["v_sample"]
@@ -356,6 +378,73 @@ class TestApprovedProfileDialogChanges:
         try:
             self._edit_as(dlg, monkeypatch, "FireFox")
             assert list(clean_app_profiles) == ["firefox"]
+        finally:
+            dlg.Destroy()
+
+    def _add_as(self, dlg, monkeypatch, typed):
+        def fake_run_script_modal(child_dlg, callback=None):
+            child_dlg.exe_ctrl.SetValue(typed)
+            child_dlg.rate_ctrl.SetValue("90")
+            child_dlg._on_ok(MagicMock())
+            callback(wx.ID_OK)
+
+        monkeypatch.setattr(gui, "runScriptModalDialog", fake_run_script_modal)
+        dlg._on_add(wx.CommandEvent())
+
+    def test_rename_onto_an_existing_name_asks_and_keeps_both_on_no(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+        clean_app_profiles["waterfox"] = {"pitch": 10}
+        monkeypatch.setattr(gui, "messageBox", MagicMock(return_value=wx.NO))
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._edit_as(dlg, monkeypatch, "waterfox")
+            assert clean_app_profiles == {
+                "firefox": {"rate": 40},
+                "waterfox": {"pitch": 10},
+            }
+        finally:
+            dlg.Destroy()
+
+    def test_rename_onto_an_existing_name_merges_on_yes(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+        clean_app_profiles["waterfox"] = {"pitch": 10}
+        monkeypatch.setattr(gui, "messageBox", MagicMock(return_value=wx.YES))
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._edit_as(dlg, monkeypatch, "waterfox")
+            assert list(clean_app_profiles) == ["waterfox"]
+        finally:
+            dlg.Destroy()
+
+    def test_add_onto_an_existing_name_asks_and_changes_nothing_on_no(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        clean_app_profiles["firefox"] = {"rate": 40}
+        monkeypatch.setattr(gui, "messageBox", MagicMock(return_value=wx.NO))
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._add_as(dlg, monkeypatch, "firefox")
+            assert clean_app_profiles == {"firefox": {"rate": 40}}
+        finally:
+            dlg.Destroy()
+
+    def test_add_with_a_new_name_does_not_ask(
+        self, nvda_gui, clean_app_profiles, monkeypatch
+    ):
+        monkeypatch.setattr(profile_dialog, "_available_voice_ids", list)
+        monkeypatch.setattr(gui, "messageBox", MagicMock())
+        dlg = DengjenAppProfileDialog()
+        try:
+            self._add_as(dlg, monkeypatch, "firefox")
+            assert list(clean_app_profiles) == ["firefox"]
+            assert not gui.messageBox.called
         finally:
             dlg.Destroy()
 

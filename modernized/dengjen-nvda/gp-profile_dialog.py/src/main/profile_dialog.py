@@ -28,6 +28,7 @@ from .components import SimpleDialog
 from .profile_dialog_logic import (
     field_text,
     installed_voice_ids,
+    is_percent_text,
     is_reserved_app_name,
     normalize_app_name,
     parse_percent,
@@ -72,7 +73,8 @@ class DengjenEditProfileDialog(SimpleDialog):
         self._exe_name = exe_name
         self._profile = profile or {}
         self._saved_voice = self._profile.get("voice") or ""
-        self._voice_choices = voice_choices(_available_voice_ids(), self._saved_voice)
+        self._installed_voices = _available_voice_ids()
+        self._voice_choices = voice_choices(self._installed_voices, self._saved_voice)
         super().__init__(parent, title=_("Edit App Profile"))
 
     def addControls(self, parent: wx.Window) -> None:
@@ -93,10 +95,19 @@ class DengjenEditProfileDialog(SimpleDialog):
 
     def _voice_field(self, parent: wx.Window) -> wx.Choice:
         wx.StaticText(parent, label=_("Voice:"))
-        control = wx.Choice(parent, choices=self._voice_choices)
+        control = wx.Choice(parent, choices=self._voice_labels())
         control.SetSizerProps(expand=True)
         control.SetSelection(self._voice_choices.index(self._saved_voice))
         return control
+
+    def _voice_labels(self) -> list[str]:
+        gone = self._saved_voice and self._saved_voice not in self._installed_voices
+        return [
+            _("{voice} (not installed)").format(voice=voice)
+            if gone and voice == self._saved_voice
+            else voice
+            for voice in self._voice_choices
+        ]
 
     def _number_field(self, parent: wx.Window, label: str, key: str) -> wx.TextCtrl:
         return _text_field(parent, label, field_text(self._profile.get(key)))
@@ -123,17 +134,32 @@ class DengjenEditProfileDialog(SimpleDialog):
                 self,
             )
             return
+        if not self._numbers_are_valid():
+            _show_error(
+                # Translators: shown when rate, volume or pitch is not a whole number.
+                _("Rate, volume and pitch must be whole numbers, or empty."),
+                self,
+            )
+            return
         self._exe_name = name
         self._profile = self._entered_settings()
         event.Skip()
 
+    def _numbers_are_valid(self) -> bool:
+        fields = (self.rate_ctrl, self.volume_ctrl, self.pitch_ctrl)
+        return all(is_percent_text(field.GetValue()) for field in fields)
+
     def _entered_settings(self) -> dict[str, Any]:
         return {
-            "voice": self.voice_choice.GetStringSelection() or None,
+            "voice": self._selected_voice(),
             "rate": parse_percent(self.rate_ctrl.GetValue()),
             "volume": parse_percent(self.volume_ctrl.GetValue()),
             "pitch": parse_percent(self.pitch_ctrl.GetValue()),
         }
+
+    def _selected_voice(self) -> str | None:
+        index = self.voice_choice.GetSelection()
+        return self._voice_choices[index] or None if index != wx.NOT_FOUND else None
 
     def get_result(self) -> tuple[str, Mapping[str, Any]]:
         return self._exe_name, self._profile
@@ -221,11 +247,29 @@ class DengjenAppProfileDialog(SimpleDialog):
         old_name: str | None,
         old_profile: Mapping[str, Any],
     ) -> None:
-        if old_name is not None and name != old_name:
-            app_profile_manager.delete_profile(old_name)
+        renamed = old_name is not None and name.lower() != old_name.lower()
+        if (renamed or old_name is None) and not self._confirm_merge(name):
+            return
+        if renamed:
             settings = {**settings_to_carry_over(old_profile), **settings}
         app_profile_manager.set_profile(name, **settings)
+        if renamed:
+            app_profile_manager.delete_profile(old_name)
         self._refresh_list()
+
+    def _confirm_merge(self, name: str) -> bool:
+        if not app_profile_manager.get_profile(name):
+            return True
+        answer = gui.messageBox(
+            # Translators: asked when a new or renamed profile matches a saved one.
+            _(
+                "A profile for '{app}' already exists. Merge these settings into it?"
+            ).format(app=name),
+            _("Confirm"),
+            wx.YES_NO | wx.ICON_QUESTION,
+            self,
+        )
+        return answer == wx.YES
 
     def _on_add(self, event: wx.CommandEvent) -> None:
         self._open_editor()

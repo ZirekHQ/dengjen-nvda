@@ -3,9 +3,6 @@
 The profile store reads NVDA's private ConfigObj members (`isSet`, `_spec`,
 `_cache`). Only a real NVDA can show that they behave as the store assumes, so
 each test drives the manager the global plugin loaded, inside NVDA.
-
-The file name sorts after test_voice_manager.py on purpose: that file owns the
-first install of the add-on and expects it absent.
 """
 
 from __future__ import annotations

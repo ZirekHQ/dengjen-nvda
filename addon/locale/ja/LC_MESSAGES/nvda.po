@@ -638,6 +638,12 @@ msgstr "削除(&D)"
 msgid "Delete profile for '{app}'?"
 msgstr "'{app}' のプロファイルを削除しますか？"
 
+msgid "A profile for '{app}' already exists. Merge these settings into it?"
+msgstr ""
+
+msgid "Rate, volume and pitch must be whole numbers, or empty."
+msgstr ""
+
 msgid "Confirm"
 msgstr "確認"
 
