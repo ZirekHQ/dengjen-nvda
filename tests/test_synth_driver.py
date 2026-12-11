@@ -2432,8 +2432,10 @@ class TestRateLengthScaleSplit:
 
         assert driver.noise_scale == 25
         assert driver.noise_w == 75
-        assert voice.noise_scale == pytest.approx(round(default_noise * 0.75, 2))
-        assert voice.noise_w == pytest.approx(round(default_noise_w * 2.25, 2))
+        assert voice.noise_scale == pytest.approx(
+            round(0.1 + (default_noise - 0.1) * 0.5, 2)
+        )
+        assert voice.noise_w == pytest.approx(round(default_noise_w * 2, 2))
 
     def test_scale_sliders_start_from_the_saved_voice_settings(
         self, configured_voice, fake_backend
@@ -2451,7 +2453,7 @@ class TestRateLengthScaleSplit:
 
     def test_clamped_length_scale_slider_preserves_full_sonic_speedup(self, driver):
         """Ensure Sonic receives full speedup when length_scale is already clamped at 0.10."""
-        driver.length_scale = 5  # base scale = 0.10 (lower clamp)
+        driver.length_scale = 0  # base scale = 0.10 (lower clamp)
         driver.rate = 100  # 2.50x target speedup; model stays at 0.10 (1.0x additional)
 
         voice = driver.tts.speech_options.voice

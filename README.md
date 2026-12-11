@@ -86,7 +86,7 @@ With `Dengjen Neural Voices` selected as your synthesiser, the following appear 
 - `Noise scale` sets how much variation the model puts into tone and inflection. Higher values sound more expressive but less predictable.
 - `Noise w` sets how much the duration of individual speech sounds varies, which comes across as rhythm. Higher values sound less mechanical but can blur articulation.
 
-Above 50, the sliders scale up to twice the voice's default for `Length scale` and three times the default for `Noise scale` and `Noise w`. Because 50 always means "this voice's default", a given slider position keeps its meaning when you switch to a different voice.
+Above 50, the sliders scale up to twice the voice's default for `Length scale` and three times the default for `Noise scale` and `Noise w`. Below 50, they scale down evenly to 0.1 at 0. Because 50 always means "this voice's default", a given slider position keeps its meaning when you switch to a different voice.
 
 ### Kokoro voices
 

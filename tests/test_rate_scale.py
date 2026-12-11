@@ -152,12 +152,58 @@ class TestTaskLengthScale:
         assert controller.task_length_scale(voice) == pytest.approx(0.75)
 
 
+class TestSliderMapping:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("noise_scale", [0.1, 0.38, 0.67, 1.33, 2.0]),
+            ("length_scale", [0.1, 0.55, 1.0, 1.5, 2.0]),
+            ("noise_w", [0.1, 0.45, 0.8, 1.6, 2.4]),
+        ],
+    )
+    def test_the_slider_runs_from_the_floor_through_the_default_to_the_maximum(
+        self, name, expected
+    ):
+        voice = _voice()
+        controller = _controller(_tts(voice))
+
+        scales = [
+            controller.effective_scale(voice, name, value)
+            for value in (0, 25, 50, 75, 100)
+        ]
+
+        assert scales == pytest.approx(expected, abs=0.005)
+
+    @pytest.mark.parametrize("name", ["noise_scale", "length_scale", "noise_w"])
+    def test_the_slider_has_no_jump_at_the_default(self, name):
+        voice = _voice()
+        controller = _controller(_tts(voice))
+
+        below, middle, above = (
+            controller.effective_scale(voice, name, value) for value in (49, 50, 51)
+        )
+
+        assert below < middle < above
+        assert above - below < 0.06
+
+    @pytest.mark.parametrize("name", ["noise_scale", "length_scale", "noise_w"])
+    def test_a_higher_slider_never_gives_a_lower_scale(self, name):
+        voice = _voice()
+        controller = _controller(_tts(voice))
+
+        scales = [
+            controller.effective_scale(voice, name, value) for value in range(101)
+        ]
+
+        assert scales == sorted(scales)
+
+
 class TestScaleFactors:
     def test_an_unchanged_noise_w_is_not_pushed_again(self):
         voice = _voice()
         controller = _controller(_tts(voice))
         controller.set_factor("noise_w", 75)
-        assert voice.noise_w == pytest.approx(round(0.8 * 2.25, 2))
+        assert voice.noise_w == pytest.approx(round(0.8 * 2, 2))
         voice.noise_w = "untouched"
 
         controller.set_factor("noise_w", 75)
@@ -172,7 +218,7 @@ class TestScaleFactors:
 
         controller.set_factor("noise_scale", 75)
 
-        assert voice.noise_scale == pytest.approx(round(0.667 * 2.25, 2))
+        assert voice.noise_scale == pytest.approx(round(0.667 * 2, 2))
 
     def test_an_unreachable_engine_forgets_the_pushed_length_scale_and_logs(
         self, monkeypatch
@@ -191,7 +237,8 @@ class TestScaleFactors:
     def test_a_slider_is_never_pushed_below_the_minimum_scale(self):
         voice = _voice()
         controller = _controller(_tts(voice))
+        controller.set_rate(100)
 
-        controller.set_factor("noise_scale", 1)
+        controller.set_factor("length_scale", 0)
 
-        assert voice.noise_scale == pytest.approx(0.1)
+        assert voice.length_scale == pytest.approx(0.1)

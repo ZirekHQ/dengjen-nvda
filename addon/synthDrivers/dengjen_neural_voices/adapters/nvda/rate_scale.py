@@ -283,11 +283,17 @@ class RateScale:
             log.exception(f"Could not apply {name}: the speech engine is unreachable")
 
     def _scaled(self, voice, name, value):
+        """Map slider `value` linearly from the minimum scale at 0 to the voice
+        default at 50, and on to the default times the multiplier at 100."""
         default = getattr(voice.default_scales, name)
         if value == DEFAULT_SLIDER:
             return default
+        if value < DEFAULT_SLIDER:
+            return self._percent_to_param(value * 2, _MIN_SCALE, default)
         return self._percent_to_param(
-            value, 0.0, default * SCALE_SETTINGS[name].multiplier
+            (value - DEFAULT_SLIDER) * 2,
+            default,
+            default * SCALE_SETTINGS[name].multiplier,
         )
 
     def _unsplit_scale(self, voice, name, value):
