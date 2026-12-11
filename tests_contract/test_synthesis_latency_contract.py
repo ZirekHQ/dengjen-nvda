@@ -169,20 +169,12 @@ def _first_chunk_seconds(backend, voice, text):
 
 
 @pytest.fixture(scope="session")
-def kokoro_voice(backend, kokoro_config_path):
+def kokoro_voice(backend, kokoro_config_path, loaded_voice):
+    # Kokoro speech slows the engine's first Piper load past the load timeout
+    # (test_kokoro_voice_contract.py pins it), so Piper loads first here.
     voice = backend.load_voice(kokoro_config_path)
     _first_chunk_seconds(backend, voice, "Hello.")
     return voice
-
-
-class TestKokoroSynthesisLatencyContract:
-    def test_first_chunk_latency_stays_under_ceiling(self, backend, kokoro_voice):
-        elapsed_ms = _first_chunk_seconds(backend, kokoro_voice, KOKORO_TEXT) * 1000
-
-        assert elapsed_ms < KOKORO_FIRST_CHUNK_CEILING_MS, (
-            f"Kokoro first-chunk latency {elapsed_ms:.1f}ms exceeds the "
-            f"{KOKORO_FIRST_CHUNK_CEILING_MS}ms regression ceiling"
-        )
 
 
 class TestSynthesisLatencyContract:
@@ -234,4 +226,14 @@ class TestSynthesisLatencyContract:
             f"first request left {tail_ms:.1f}ms of trailing silence despite "
             f"sentence_silence_ms=0 (max allowed {MAX_TAIL_SILENCE_MS}ms); a "
             "user would hear this as a gap before the next speech request"
+        )
+
+
+class TestKokoroSynthesisLatencyContract:
+    def test_first_chunk_latency_stays_under_ceiling(self, backend, kokoro_voice):
+        elapsed_ms = _first_chunk_seconds(backend, kokoro_voice, KOKORO_TEXT) * 1000
+
+        assert elapsed_ms < KOKORO_FIRST_CHUNK_CEILING_MS, (
+            f"Kokoro first-chunk latency {elapsed_ms:.1f}ms exceeds the "
+            f"{KOKORO_FIRST_CHUNK_CEILING_MS}ms regression ceiling"
         )
