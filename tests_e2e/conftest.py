@@ -21,6 +21,15 @@ if sys.platform == "win32":
 collect_ignore_glob = [] if sys.platform == "win32" else ["test_*.py"]
 
 
+def pytest_collection_modifyitems(items):
+    """Run `fresh_nvda` tests first, before a session fixture installs the add-on.
+
+    A harness restart keeps installed add-ons, so a test that expects the add-on
+    absent must come before any test that asks for `addon_under_test`.
+    """
+    items.sort(key=lambda item: item.get_closest_marker("fresh_nvda") is None)
+
+
 def wait_until(
     predicate: Callable[[], Any],
     *,
