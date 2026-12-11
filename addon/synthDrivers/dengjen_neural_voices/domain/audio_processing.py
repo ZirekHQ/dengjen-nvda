@@ -71,10 +71,29 @@ def _panned(samples: array.array, gains: tuple[float, float]) -> array.array:
     return array.array("h", (int(s * gain) for s in samples for gain in gains))
 
 
+class LoudnessMemory:
+    """The normaliser gain, kept across the speech of one voice.
+
+    A gain of None means no chunk has set it. `for_voice` clears the gain when
+    the voice differs from the one that set it, and returns the memory.
+    """
+
+    def __init__(self):
+        self.gain: float | None = None
+        self._voice_key = None
+
+    def for_voice(self, voice_key) -> "LoudnessMemory":
+        if voice_key != self._voice_key:
+            self._voice_key = voice_key
+            self.gain = None
+        return self
+
+
 class AudioStreamProcessor:
     """Applies the enabled effects to a stream of chunks, keeping state between them.
 
     `volume` is a percentage applied last, after every other effect. Output is interleaved stereo with spatial_audio, otherwise mono.
+    `loudness` holds the normaliser gain; share one between processors to keep the gain across them.
     """
 
     def __init__(
@@ -84,8 +103,10 @@ class AudioStreamProcessor:
         spatial_audio: bool = False,
         pan: float = 0.0,
         volume: float | None = None,
+        loudness: LoudnessMemory | None = None,
     ):
         self.volume = 100 if volume is None else volume
+        self.loudness = LoudnessMemory() if loudness is None else loudness
         self.normalize = normalize
         self.night_mode = night_mode
         self.spatial_audio = spatial_audio
@@ -95,7 +116,6 @@ class AudioStreamProcessor:
         self._stereo_gains = _constant_power_gains(self.pan)
         self._remainder = b""
         self._night_mode_prev = 0
-        self._norm_gain: float | None = None
 
     def process_chunk(self, chunk: bytes) -> bytes:
         """Return the processed whole samples, holding back a trailing odd byte."""
@@ -105,8 +125,8 @@ class AudioStreamProcessor:
 
         samples = array.array("h", data)
         if self.normalize:
-            self._norm_gain = _next_gain(self._norm_gain, samples)
-            samples = _amplified(samples, self._norm_gain)
+            self.loudness.gain = _next_gain(self.loudness.gain, samples)
+            samples = _amplified(samples, self.loudness.gain)
         if self.night_mode:
             samples, self._night_mode_prev = _softened(samples, self._night_mode_prev)
         if self.spatial_audio:

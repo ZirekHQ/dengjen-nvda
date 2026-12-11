@@ -4,12 +4,14 @@ break tasks, the sequence runner, and the SpeechTask edges the driver-level
 tests in test_synth_driver.py do not reach.
 """
 
+import array
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from dengjen_neural_voices.adapters.nvda import speech_tasks as tasks_module
+from dengjen_neural_voices.domain.audio_processing import LoudnessMemory
 from logHandler import log
 
 
@@ -135,6 +137,32 @@ class TestVolumeProcessor:
         processor = self._task(40, **{effect: True})._create_processor()
 
         assert processor.volume == 40
+
+
+class TestLoudnessProcessor:
+    @staticmethod
+    def _task(voice_key, loudness):
+        options = SimpleNamespace(volume=None, voice=SimpleNamespace(key=voice_key))
+        speech = SimpleNamespace(speech_options=options)
+        return tasks_module.SpeechTask(
+            speech, _Player("mono", []), normalize=True, loudness=loudness
+        )
+
+    @staticmethod
+    def _loud_chunk():
+        return array.array("h", [12000, -12000] * 100).tobytes()
+
+    def test_tasks_of_one_voice_share_the_normaliser_gain(self):
+        memory = LoudnessMemory()
+        self._task("amy", memory)._create_processor().process_chunk(self._loud_chunk())
+
+        assert self._task("amy", memory)._create_processor().loudness.gain is not None
+
+    def test_a_task_for_another_voice_starts_without_a_gain(self):
+        memory = LoudnessMemory()
+        self._task("amy", memory)._create_processor().process_chunk(self._loud_chunk())
+
+        assert self._task("bob", memory)._create_processor().loudness.gain is None
 
 
 class TestSpeechTaskEdges:

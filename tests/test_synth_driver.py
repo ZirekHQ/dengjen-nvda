@@ -340,6 +340,13 @@ class TestBuildSpeechTasks:
         ]
         assert tasks[3].index_list == [1, 2]
 
+    def test_every_speech_task_shares_the_drivers_loudness_memory(self, driver):
+        first = driver._sequencer.build_tasks(["one"])[0]
+        second = driver._sequencer.build_tasks(["two"])[0]
+
+        assert first.loudness is not None
+        assert first.loudness is second.loudness
+
     def test_command_flushes_pending_text_into_separate_tasks(self, driver):
 
         seq = [

@@ -66,6 +66,7 @@ class IndexReachedTask:
 class SpeechTask:
     __slots__ = [
         "length_scale",
+        "loudness",
         "night_mode",
         "normalize",
         "on_scale_restore_error",
@@ -87,7 +88,9 @@ class SpeechTask:
         speaker=None,
         length_scale=None,
         on_scale_restore_error=None,
+        loudness=None,
     ):
+        self.loudness = loudness
         self.task = task
         self.player = player
         self.normalize = normalize
@@ -137,7 +140,13 @@ class SpeechTask:
             spatial_audio=self.spatial_audio,
             pan=pan,
             volume=volume,
+            loudness=self._voice_loudness(),
         )
+
+    def _voice_loudness(self):
+        if self.loudness is None:
+            return None
+        return self.loudness.for_voice(self.task.speech_options.voice.key)
 
     async def _synthesize_and_stream(self, processor):
         collected = []

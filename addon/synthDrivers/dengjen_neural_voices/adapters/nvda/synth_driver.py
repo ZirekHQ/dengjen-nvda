@@ -30,6 +30,7 @@ from synthDriverHandler import (
 )
 
 from ... import aio
+from ...domain.audio_processing import LoudnessMemory
 from ...domain.tts_system import DengjenTextToSpeechSystem, SpeechOptions
 from ...helpers import update_displaied_params_on_voice_change
 from ...ports.tts_backend import BackendUnavailableError
@@ -155,6 +156,7 @@ class SynthDriver(NvdaSynthDriver):
                 watch_load=self._watch_load,
                 on_voice_ready=self._on_voice_ready,
                 on_index_reached=self._on_index_reached,
+                loudness=LoudnessMemory(),
             ),
         )
         self.tts = None

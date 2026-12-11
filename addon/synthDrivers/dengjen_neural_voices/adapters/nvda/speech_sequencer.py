@@ -53,6 +53,7 @@ class SequencerHooks:
     watch_load: typing.Callable[..., None]
     on_voice_ready: typing.Callable[[], None]
     on_index_reached: typing.Callable[[typing.Any], None]
+    loudness: typing.Any = None
 
 
 class SpeechSequencer:
@@ -230,6 +231,7 @@ class SpeechSequencer:
             pan=effects.pan,
             speaker=speaker,
             length_scale=length_scale,
+            loudness=self._hooks.loudness,
             on_scale_restore_error=(
                 self._rate_scale.invalidate_pushed_length_scale
                 if length_scale is not None
