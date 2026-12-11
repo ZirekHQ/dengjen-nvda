@@ -22,6 +22,7 @@ import config
 import pytest
 import ui
 from dengjen_neural_voices._config import DengjenConfig
+from dengjen_neural_voices.adapters.nvda import rate_scale
 from dengjen_neural_voices.const import FALLBACK_SPEAKER_NAME
 from dengjen_neural_voices.domain import tts_system
 from dengjen_neural_voices.ports.tts_backend import (
@@ -1182,6 +1183,20 @@ class TestStartupPreload:
         assert fake_backend.set_synth_options_calls != []
         assert pending_driver.noise_scale == 30
 
+    def test_rate_set_before_the_load_splits_once_the_voice_is_loaded(
+        self, pending_driver, fake_backend
+    ):
+        pending_driver.rate = 100
+
+        assert pending_driver.rate == 100
+        assert pending_driver.tts.rate == 28
+        fake_backend.release.set()
+        wait_ready(pending_driver)
+        assert pending_driver.tts.rate == 28
+        assert pending_driver.tts.speech_options.voice.length_scale == pytest.approx(
+            0.75
+        )
+
     def test_speaker_set_before_the_load_is_kept_without_a_backend_call(
         self, pending_driver, fake_backend
     ):
@@ -1789,18 +1804,20 @@ class TestRateLengthScaleSplit:
         """Ensure Sonic multiplier * model multiplier matches target within quantization."""
         driver.rateBoost = rate_boost
         driver.rate = slider_rate
-        sonic_mul = driver_module._rate_to_speed(driver.tts.rate)
+        sonic_mul = rate_scale.rate_to_speed(driver.tts.rate)
         model_mul = 1.0 / driver.tts.speech_options.voice.length_scale
         assert sonic_mul * model_mul == pytest.approx(expected_target, abs=0.05)
 
     def test_rate_boost_splits_up_to_5_5x_target_and_round_trips_raw_rate(self, driver):
         """Ensure rateBoost reaches 5.5x and round-trips the user rate cleanly."""
         driver.rate = 50  # raw 20 -> 1.5x
-        assert driver._raw_engine_rate == 20
+        assert driver._rate_scale.raw_engine_rate == 20
 
         driver.rateBoost = True
         assert driver.rate == 50
-        assert driver._raw_engine_rate == 50  # 3.0x target -> sonic 2.25x (rate 35)
+        assert (
+            driver._rate_scale.raw_engine_rate == 50
+        )  # 3.0x target -> sonic 2.25x (rate 35)
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(0.75)
         assert driver.tts.rate == 35
 
@@ -1811,7 +1828,7 @@ class TestRateLengthScaleSplit:
 
         driver.rateBoost = False
         assert driver.rate == 100
-        assert driver._raw_engine_rate == 40
+        assert driver._rate_scale.raw_engine_rate == 40
         assert driver.tts.rate == 28
 
     def test_rate_command_in_speech_sequence_applies_split_and_restores_rate(
@@ -1833,7 +1850,7 @@ class TestRateLengthScaleSplit:
                 ]
             )
 
-        assert driver._raw_engine_rate == 10
+        assert driver._rate_scale.raw_engine_rate == 10
         assert driver.rate == 25
         assert driver.tts.rate == 10
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(1.0)
@@ -1881,25 +1898,25 @@ class TestRateLengthScaleSplit:
     def test_voice_switch_between_tunable_and_non_tunable_preserves_raw_rate(
         self, configured_voice, kokoro_voice_dir, fake_backend
     ):
-        """Ensure switching Piper <-> Kokoro keeps _raw_engine_rate and adapts tts.rate."""
+        """Ensure switching Piper <-> Kokoro keeps the raw engine rate and adapts tts.rate."""
         config.conf["speech"][SECTION]["voice"] = VOICE_KEY
         d = SynthDriver()
         wait_ready(d)
         try:
             d.rate = 100
-            assert d._raw_engine_rate == 40
+            assert d._rate_scale.raw_engine_rate == 40
             assert d.tts.rate == 28
             assert d.tts.speech_options.voice.length_scale == pytest.approx(0.75)
 
             d.voice = "kokoro-multilingual"
             wait_ready(d)
-            assert d._raw_engine_rate == 40
+            assert d._rate_scale.raw_engine_rate == 40
             assert d.rate == 100
             assert d.tts.rate == 40
 
             d.voice = VOICE_KEY
             wait_ready(d)
-            assert d._raw_engine_rate == 40
+            assert d._rate_scale.raw_engine_rate == 40
             assert d.rate == 100
             assert d.tts.rate == 28
             assert d.tts.speech_options.voice.length_scale == pytest.approx(0.75)
@@ -2004,7 +2021,7 @@ class TestRateLengthScaleSplit:
     def test_failed_length_scale_restore_logs_and_resyncs_before_next_task(
         self, monkeypatch, driver, fake_backend
     ):
-        """Ensure a failed restore invalidates _pushed_length_scale so the next task resyncs."""
+        """Ensure a failed restore invalidates the pushed length_scale so the next task resyncs."""
 
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
@@ -2039,7 +2056,7 @@ class TestRateLengthScaleSplit:
         asyncio.run(fast_task())
 
         assert log.warning.called
-        assert driver._pushed_length_scale is None
+        assert driver._rate_scale.pushed_length_scale is None
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(0.75)
 
         # Next ordinary speech resynchronizes length_scale back to 1.0 automatically.
@@ -2048,11 +2065,61 @@ class TestRateLengthScaleSplit:
             driver._build_speech_tasks(["ordinary speech"])
         voice = driver.tts.speech_options.voice
         assert voice.length_scale == pytest.approx(1.0)
-        assert driver._pushed_length_scale == (
+        assert driver._rate_scale.pushed_length_scale == (
             voice,
             voice.default_scales,
             pytest.approx(1.0),
         )
+
+    def test_rate_boost_reads_back_what_was_set(self, driver):
+        assert driver.rateBoost is False
+        driver.rateBoost = True
+        assert driver.rateBoost is True
+
+    def test_rate_boost_set_to_its_current_value_leaves_the_rate_alone(self, driver):
+        driver.rateBoost = False
+        assert driver._rate_scale.raw_engine_rate is None
+
+    def test_default_rate_command_without_a_user_rate_restores_the_engine_default(
+        self, driver
+    ):
+        default_rate = driver.tts.rate
+        with driver.tts.create_synthesis_context():
+            tasks = driver._build_speech_tasks(
+                ["a", _rate_command(100), "b", _rate_command(is_default=True), "c"]
+            )
+
+        speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
+        assert [t.task.speech_options.rate for t in speech_tasks] == [None, 28, None]
+        assert driver.tts.rate == default_rate
+        assert driver.tts.speech_options.voice.length_scale == pytest.approx(1.0)
+
+    def test_noise_sliders_scale_the_voice_default(self, driver):
+        voice = driver.tts.speech_options.voice
+        default_noise = voice.default_scales.noise_scale
+        default_noise_w = voice.default_scales.noise_w
+
+        driver.noise_scale = 25
+        driver.noise_w = 75
+
+        assert driver.noise_scale == 25
+        assert driver.noise_w == 75
+        assert voice.noise_scale == pytest.approx(round(default_noise * 0.75, 2))
+        assert voice.noise_w == pytest.approx(round(default_noise_w * 2.25, 2))
+
+    def test_scale_sliders_start_from_the_saved_voice_settings(
+        self, configured_voice, fake_backend
+    ):
+        DengjenConfig[VOICE_KEY] = {"noise_scale": 20, "length_scale": 70}
+        d = SynthDriver()
+        wait_ready(d)
+        try:
+            assert d.noise_scale == 20
+            assert d.length_scale == 70
+            assert d.noise_w == 50
+            assert d.tts.speech_options.voice.length_scale == pytest.approx(1.4)
+        finally:
+            d.terminate()
 
     def test_clamped_length_scale_slider_preserves_full_sonic_speedup(self, driver):
         """Ensure Sonic receives full speedup when length_scale is already clamped at 0.10."""
@@ -2113,7 +2180,7 @@ class TestRateLengthScaleSplit:
 
         assert observed_in_synth == [pytest.approx(0.75)]
         assert voice.length_scale == pytest.approx(1.20)
-        assert driver._pushed_length_scale == (
+        assert driver._rate_scale.pushed_length_scale == (
             voice,
             voice.default_scales,
             pytest.approx(1.20),
@@ -2269,7 +2336,7 @@ class TestRateLengthScaleSplit:
         with driver.tts.create_synthesis_context():
             driver._build_speech_tasks(["after reload"])
         assert voice.length_scale == pytest.approx(0.75)
-        assert driver._pushed_length_scale == (
+        assert driver._rate_scale.pushed_length_scale == (
             voice,
             voice.default_scales,
             pytest.approx(0.75),
