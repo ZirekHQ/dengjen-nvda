@@ -9,7 +9,13 @@ import concurrent.futures
 
 import pytest
 
-from tests.dengjen_grpc.support import Synth, VoiceLoadError, listening, run_synthesize
+from tests.dengjen_grpc.support import (
+    HANG,
+    Synth,
+    VoiceLoadError,
+    listening,
+    run_synthesize,
+)
 from tests.dengjen_grpc.test_rule049_voices import voice_info
 
 KEYS = {"/fake/a.json": "a", "/fake/b.json": "b"}
@@ -122,6 +128,53 @@ def test_rule049_the_restart_wait_grows_with_the_voices_to_replay(
     with pytest.raises(VoiceLoadError):
         ready.load_voice("/fake/a.json")
     assert waits == [vm.STARTUP_TIMEOUT + 2 * vm.CALL_TIMEOUT]
+
+
+def hang_replays_of_a(world):
+    answer = world.script.unary["LoadVoice"]
+    world.script.unary["LoadVoice"] = lambda request: (
+        HANG if request.kw["path"] == "/fake/a.json" else answer(request)
+    )
+    return answer
+
+
+def recover_on_engine_loop(vm, world, voice_id):
+    recovery = asyncio.run_coroutine_threadsafe(
+        vm._recover(voice_id), world.engine_loop
+    )
+    return recovery.result(timeout=5)
+
+
+def test_rule049_a_replay_that_never_answers_ends_the_relaunch_at_its_deadline(
+    vm, ready, world, monkeypatch
+):
+    engine_that_dies(world)
+    ready.load_voice("/fake/a.json")
+    ready.load_voice("/fake/b.json")
+    kill_engine(world)
+    hang_replays_of_a(world)
+    monkeypatch.setattr(vm, "CALL_TIMEOUT", 0.05)
+    with pytest.raises(TimeoutError, match="Voice a did not reload"):
+        recover_on_engine_loop(vm, world, "a")
+    assert vm._STATE.relaunch.done()
+    assert load_paths(world)[-1] == "/fake/b.json"
+
+
+def test_rule049_a_voice_whose_replay_timed_out_is_replayed_on_the_next_restart(
+    vm, ready, world, monkeypatch
+):
+    engine_that_dies(world)
+    ready.load_voice("/fake/a.json")
+    kill_engine(world)
+    answer = hang_replays_of_a(world)
+    monkeypatch.setattr(vm, "CALL_TIMEOUT", 0.05)
+    with pytest.raises(TimeoutError, match="Voice a did not reload"):
+        recover_on_engine_loop(vm, world, "a")
+    assert list(vm._STATE.voices) == ["a"]
+    world.script.unary["LoadVoice"] = answer
+    kill_engine(world, port=50501)
+    recover_on_engine_loop(vm, world, "a")
+    assert load_paths(world)[-1] == "/fake/a.json"
 
 
 def test_rule049_overlapping_restarts_share_one_relaunch(vm, ready, world):

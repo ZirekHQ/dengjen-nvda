@@ -112,7 +112,7 @@ MESSAGE_NAMES = (
 
 
 class Hang:
-    """A version check that never answers."""
+    """An RPC that never answers."""
 
 
 HANG = Hang()
@@ -160,6 +160,8 @@ class FakeService:
         outcome = self.world.script.unary[name]
         if callable(outcome):
             outcome = outcome(request)
+        if isinstance(outcome, Hang):
+            await asyncio.sleep(3600)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome

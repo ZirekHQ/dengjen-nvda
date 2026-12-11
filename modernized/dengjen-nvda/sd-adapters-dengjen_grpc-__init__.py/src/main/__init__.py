@@ -718,7 +718,12 @@ async def _replay_voices():
     failures = {}
     for key, voice in dict(_STATE.voices).items():
         try:
-            await _replay_voice(key, voice)
+            await asyncio.wait_for(_replay_voice(key, voice), CALL_TIMEOUT)
+        except TimeoutError:
+            log.warning(
+                f"Voice {key} did not reload in time; retrying it on the next restart"
+            )
+            failures[key] = TimeoutError(f"Voice {key} did not reload in time")
         except Exception as exc:
             log.warning(f"Could not restore voice {key}: {exc}")
             _STATE.voices.pop(key, None)
