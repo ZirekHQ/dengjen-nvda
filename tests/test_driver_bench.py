@@ -24,6 +24,33 @@ def test_median_ms_takes_the_median_not_the_mean():
     assert driver_bench.median_ms(lambda: next(values), repeats=3) == 3.0
 
 
+class _SplitTarget:
+    def __init__(self, driver, modules):
+        self._driver = driver
+        self._modules = modules
+
+    def driver(self):
+        return self._driver
+
+    def module(self, name):
+        return self._modules[name]
+
+
+def test_speech_task_comes_from_a_driver_that_still_defines_it():
+    old_tree = _SplitTarget(types.SimpleNamespace(SpeechTask="driver task"), {})
+
+    assert driver_bench._speech_task_class(old_tree) == "driver task"
+
+
+def test_speech_task_comes_from_its_own_module_once_moved_out_of_the_driver():
+    tasks = types.SimpleNamespace(SpeechTask="moved task")
+    new_tree = _SplitTarget(
+        types.SimpleNamespace(), {"adapters.nvda.speech_tasks": tasks}
+    )
+
+    assert driver_bench._speech_task_class(new_tree) == "moved task"
+
+
 def test_run_case_records_unavailable_when_setup_fails():
     def make(_target):
         raise ImportError("no phrase_cache")

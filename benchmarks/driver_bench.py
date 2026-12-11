@@ -225,14 +225,22 @@ def _fake_synthesis_task(chunk):
     )
 
 
+def _speech_task_class(target):
+    driver = target.driver()
+    if hasattr(driver, "SpeechTask"):
+        return driver.SpeechTask
+    return target.module("adapters.nvda.speech_tasks").SpeechTask
+
+
 def _make_speak(target, task, spatial):
     driver, aio = target.driver(), target.module("aio")
+    speech_task = _speech_task_class(target)
 
     @aio.asyncio_coroutine_to_concurrent_future
     async def speak():
         driver.phrase_cache.clear()
         player = _TimedPlayer()
-        speech = driver.SpeechTask(
+        speech = speech_task(
             task, player, normalize=True, night_mode=True, spatial_audio=spatial
         )
         start = time.perf_counter()

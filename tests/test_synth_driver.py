@@ -22,7 +22,11 @@ import config
 import pytest
 import ui
 from dengjen_neural_voices._config import DengjenConfig
-from dengjen_neural_voices.adapters.nvda import rate_scale
+from dengjen_neural_voices.adapters.nvda import (
+    rate_scale,
+    speech_sequencer,
+    speech_tasks,
+)
 from dengjen_neural_voices.const import FALLBACK_SPEAKER_NAME
 from dengjen_neural_voices.domain import tts_system
 from dengjen_neural_voices.ports.tts_backend import (
@@ -35,7 +39,9 @@ from speech.commands import (
     BreakCommand,
     IndexCommand,
     LangChangeCommand,
+    PitchCommand,
     RateCommand,
+    VolumeCommand,
 )
 
 from tests.conftest import SYNTH_PKG_DIR, load_module_from_path
@@ -48,10 +54,10 @@ driver_module = load_module_from_path(
 )
 
 SynthDriver = driver_module.SynthDriver
-SpeechTask = driver_module.SpeechTask
-BreakTask = driver_module.BreakTask
-IndexReachedTask = driver_module.IndexReachedTask
-DoneSpeakingTask = driver_module.DoneSpeakingTask
+SpeechTask = speech_tasks.SpeechTask
+BreakTask = speech_tasks.BreakTask
+IndexReachedTask = speech_tasks.IndexReachedTask
+DoneSpeakingTask = speech_tasks.DoneSpeakingTask
 
 VOICE_KEY = "en_US-test-medium"
 SECTION = "dengjen_neural_voices"
@@ -140,8 +146,8 @@ def driver(configured_voice, fake_backend):
 
 def _first_player(driver):
     """Players are created on first speech, so create the current voice's now."""
-    driver._build_speech_tasks(["hi"])
-    return driver._player
+    driver._sequencer.build_tasks(["hi"])
+    return driver._sequencer.player
 
 
 class TestConstruction:
@@ -282,7 +288,7 @@ class TestSpeechTask:
             yield b"one"
             yield b"two"
 
-        monkeypatch.setattr(driver_module, "run_in_executor", run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", run_inline)
         options = SimpleNamespace(
             voice=SimpleNamespace(key="voice", speaker=None),
             rate=50,
@@ -299,17 +305,17 @@ class TestSpeechTask:
 
 
 class TestBuildSpeechTasks:
-    """`_build_speech_tasks` is where flush/cancel ordering bugs have
+    """`SpeechSequencer.build_tasks` is where flush/cancel ordering bugs have
     historically shipped: pending text must be flushed into its own task
     before a command takes effect, and index callbacks must fire after
     every task that precedes them, never before."""
 
     def test_plain_text_becomes_a_single_speech_task_then_done(self, driver):
-        tasks = driver._build_speech_tasks(["hello world"])
+        tasks = driver._sequencer.build_tasks(["hello world"])
         assert [type(t) for t in tasks] == [SpeechTask, DoneSpeakingTask]
 
     def test_index_commands_alone_produce_no_speech_task(self, driver):
-        tasks = driver._build_speech_tasks([_index_command(5)])
+        tasks = driver._sequencer.build_tasks([_index_command(5)])
         assert [type(t) for t in tasks] == [IndexReachedTask, DoneSpeakingTask]
         assert tasks[0].index_list == [5]
 
@@ -322,7 +328,7 @@ class TestBuildSpeechTasks:
             _index_command(2),
             "after break",
         ]
-        tasks = driver._build_speech_tasks(seq)
+        tasks = driver._sequencer.build_tasks(seq)
         assert [type(t) for t in tasks] == [
             SpeechTask,
             BreakTask,
@@ -340,20 +346,31 @@ class TestBuildSpeechTasks:
             _lang_change_command("en_US", is_default=True),
             "more",
         ]
-        tasks = driver._build_speech_tasks(seq)
+        tasks = driver._sequencer.build_tasks(seq)
         assert [type(t) for t in tasks] == [SpeechTask, SpeechTask, DoneSpeakingTask]
 
     def test_a_lone_empty_string_still_produces_a_speech_task(self, driver):
         """any(text_list) is False for [""] -- an empty string is a
         legitimate collected value, not "no text", and must still flush
         into a SpeechTask."""
-        tasks = driver._build_speech_tasks([""])
+        tasks = driver._sequencer.build_tasks([""])
         assert [type(t) for t in tasks] == [SpeechTask, DoneSpeakingTask]
+
+    def test_inline_volume_and_pitch_change_the_speech_options(self, driver):
+        volume = VolumeCommand()
+        volume.newValue = 30
+        pitch = PitchCommand()
+        pitch.newValue = 70
+
+        tasks = driver._sequencer.build_tasks(["a", volume, pitch, "b"])
+
+        assert [type(t) for t in tasks] == [SpeechTask, SpeechTask, DoneSpeakingTask]
+        assert (driver.tts.volume, driver.tts.pitch) == (30, 70)
 
     def test_a_lone_index_zero_still_produces_an_index_reached_task(self, driver):
         """any(index_command_list) is False for [0] -- index 0 is a
         legitimate index value, not "no index commands"."""
-        tasks = driver._build_speech_tasks([_index_command(0)])
+        tasks = driver._sequencer.build_tasks([_index_command(0)])
         assert [type(t) for t in tasks] == [IndexReachedTask, DoneSpeakingTask]
         assert tasks[0].index_list == [0]
 
@@ -381,7 +398,7 @@ class TestBuildSpeechTasks:
             first_player = _first_player(driver)
             seq = ["hello", _lang_change_command("fr_FR"), "bonjour"]
 
-            tasks = driver._build_speech_tasks(seq)
+            tasks = driver._sequencer.build_tasks(seq)
 
             speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
             assert len(speech_tasks) == 2
@@ -400,7 +417,7 @@ class TestBuildSpeechTasks:
     ):
         """create_synthesis_context() restores tts.speech_options (and thus
         .voice) once a speak() call exits, but nothing previously resynced
-        self._player to match -- a later speak() call with no
+        the sequencer's player to match -- a later speak() call with no
         LangChangeCommand of its own kept using whichever player a prior
         mid-sequence switch left behind: a sample-rate mismatch produces
         audible distortion, not an exception."""
@@ -420,12 +437,12 @@ class TestBuildSpeechTasks:
             first_player = _first_player(driver)
 
             with driver.tts.create_synthesis_context():
-                driver._build_speech_tasks(
+                driver._sequencer.build_tasks(
                     ["hello", _lang_change_command("fr_FR"), "bonjour"]
                 )
             assert driver.tts.speech_options.voice.key == VOICE_KEY
 
-            tasks = driver._build_speech_tasks(["hi again"])
+            tasks = driver._sequencer.build_tasks(["hi again"])
 
             speech_task = next(t for t in tasks if isinstance(t, SpeechTask))
             assert speech_task.player is first_player
@@ -451,7 +468,7 @@ class TestBuildSpeechTasks:
             driver._current_speaker = "english-speaker"
 
             with driver.tts.create_synthesis_context():
-                tasks = driver._build_speech_tasks(
+                tasks = driver._sequencer.build_tasks(
                     ["hello", _lang_change_command("fr_FR"), "bonjour"]
                 )
 
@@ -481,7 +498,7 @@ class TestBuildSpeechTasks:
             },
         )
 
-        tasks = driver._build_speech_tasks(["hello (aside) world"])
+        tasks = driver._sequencer.build_tasks(["hello (aside) world"])
         speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
         assert len(speech_tasks) == 3
         assert speech_tasks[1].speaker == "spk2"
@@ -501,7 +518,7 @@ class TestBuildSpeechTasks:
             },
         )
 
-        tasks = driver._build_speech_tasks(["hello world"])
+        tasks = driver._sequencer.build_tasks(["hello world"])
         speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
         assert len(speech_tasks) == 1
         assert speech_tasks[0].speaker == "spk1"
@@ -575,39 +592,77 @@ class TestLifecycle:
         finally:
             d.terminate()
 
+    def test_speech_on_a_ready_voice_runs_at_once_and_is_kept_for_cancel(
+        self, driver, monkeypatch
+    ):
+        started = []
+        monkeypatch.setattr(
+            speech_sequencer,
+            "process_speech",
+            lambda tasks: (
+                started.append(tasks) or SimpleNamespace(result=lambda: "run")
+            ),
+        )
+
+        driver.speak(["hello"])
+
+        assert [[type(t) for t in tasks] for tasks in started] == [
+            [SpeechTask, DoneSpeakingTask]
+        ]
+        assert driver._sequencer.current_task == "run"
+
+    def test_a_reached_index_is_reported_to_nvda(self, driver):
+        driver_module.synthIndexReached.notify.reset_mock()
+
+        driver._on_index_reached(7)
+
+        driver_module.synthIndexReached.notify.assert_called_once_with(
+            synth=driver, index=7
+        )
+
+    def test_a_voice_with_no_known_speaker_uses_the_fallback_name(self, driver):
+        driver._current_speaker = None
+
+        speaker = driver._sequencer._active_speaker(
+            SimpleNamespace(default_speaker=None)
+        )
+
+        assert speaker == FALLBACK_SPEAKER_NAME
+        assert driver._current_speaker == FALLBACK_SPEAKER_NAME
+
     def test_cancel_stops_the_player(self, driver):
         _first_player(driver)
-        driver._player.stop = MagicMock()
+        driver._sequencer.player.stop = MagicMock()
         driver.cancel()
-        driver._player.stop.assert_called_once()
+        driver._sequencer.player.stop.assert_called_once()
 
     def test_cancel_with_no_current_task_does_not_cancel_anything(
         self, driver, monkeypatch
     ):
         cancel_mock = MagicMock()
-        monkeypatch.setattr(driver_module, "asyncio_cancel_task", cancel_mock)
+        monkeypatch.setattr(speech_sequencer, "asyncio_cancel_task", cancel_mock)
         driver.cancel()
         cancel_mock.assert_not_called()
 
     def test_cancel_cancels_the_current_task(self, driver, monkeypatch):
         cancel_mock = MagicMock()
-        monkeypatch.setattr(driver_module, "asyncio_cancel_task", cancel_mock)
-        driver._current_task = object()
+        monkeypatch.setattr(speech_sequencer, "asyncio_cancel_task", cancel_mock)
+        driver._sequencer.current_task = object()
         driver.cancel()
-        cancel_mock.assert_called_once_with(driver._current_task)
+        cancel_mock.assert_called_once_with(driver._sequencer.current_task)
 
     def test_pause_delegates_to_the_player(self, driver):
         _first_player(driver)
-        driver._player.pause = MagicMock()
+        driver._sequencer.player.pause = MagicMock()
         driver.pause(True)
-        driver._player.pause.assert_called_once_with(True)
+        driver._sequencer.player.pause.assert_called_once_with(True)
 
     def test_cancel_stops_every_player_from_a_mid_sequence_lang_change(
         self, configured_voice, fake_backend
     ):
         """cancel() must stop every player a just-built sequence might still
-        be using, not just self._player -- _build_speech_tasks can leave
-        self._player pointing at a later voice than whichever task is
+        be using, not just the sequencer's player -- build_tasks can leave
+        that player pointing at a later voice than whichever task is
         actually mid-playback when cancel() fires."""
         second_voice_dir = _write_voice(configured_voice, key="fr_FR-test-medium")
         second_config_path = str(next(second_voice_dir.glob("*.json")))
@@ -623,7 +678,7 @@ class TestLifecycle:
         driver = SynthDriver()
         try:
             first_player = _first_player(driver)
-            driver._build_speech_tasks(
+            driver._sequencer.build_tasks(
                 ["hello", _lang_change_command("fr_FR"), "bonjour"]
             )
             second_player = driver._players[24000]
@@ -654,7 +709,7 @@ class TestLifecycle:
         driver = SynthDriver()
         try:
             first_player = _first_player(driver)
-            driver._build_speech_tasks(
+            driver._sequencer.build_tasks(
                 ["hello", _lang_change_command("fr_FR"), "bonjour"]
             )
             second_player = driver._players[24000]
@@ -681,7 +736,7 @@ class TestLifecycle:
 
 class TestProcessSpeechSequence:
     """_process_speech_sequence's own per-task error/cancellation handling
-    (addon/synthDrivers/dengjen_neural_voices/adapters/nvda/synth_driver.py)."""
+    (addon/synthDrivers/dengjen_neural_voices/adapters/nvda/speech_tasks.py)."""
 
     def test_runs_every_task_in_order_one_at_a_time(self):
         ran = []
@@ -700,7 +755,7 @@ class TestProcessSpeechSequence:
             return task
 
         asyncio.run(
-            driver_module._process_speech_sequence([make_task(i) for i in range(3)])
+            speech_tasks._process_speech_sequence([make_task(i) for i in range(3)])
         )
         assert ran == [0, 1, 2]
 
@@ -718,7 +773,7 @@ class TestProcessSpeechSequence:
         debug_mock = MagicMock()
         monkeypatch.setattr(driver_module.log, "debug", debug_mock)
 
-        asyncio.run(driver_module._process_speech_sequence([cancels, never_runs]))
+        asyncio.run(speech_tasks._process_speech_sequence([cancels, never_runs]))
 
         assert ran == []
         debug_mock.assert_called_once()
@@ -738,9 +793,9 @@ class TestProcessSpeechSequence:
         # nvda_stubs aliases CancelledError to the builtin Exception (so a plain
         # raise can stand in for a real cancellation); narrow it back to the real
         # type here so a ValueError can reach the generic-exception branch under test.
-        monkeypatch.setattr(driver_module, "CancelledError", asyncio.CancelledError)
+        monkeypatch.setattr(speech_tasks, "CancelledError", asyncio.CancelledError)
 
-        asyncio.run(driver_module._process_speech_sequence([blows_up, never_runs]))
+        asyncio.run(speech_tasks._process_speech_sequence([blows_up, never_runs]))
 
         assert ran == []
         exception_mock.assert_called_once()
@@ -761,13 +816,13 @@ class TestProcessSpeechSequence:
             async def __call__(self):
                 ran.append("done")
 
-        monkeypatch.setattr(driver_module, "IndexReachedTask", _Index)
-        monkeypatch.setattr(driver_module, "DoneSpeakingTask", _Done)
+        monkeypatch.setattr(speech_tasks, "IndexReachedTask", _Index)
+        monkeypatch.setattr(speech_tasks, "DoneSpeakingTask", _Done)
         monkeypatch.setattr(driver_module.log, "exception", MagicMock())
-        monkeypatch.setattr(driver_module, "CancelledError", asyncio.CancelledError)
+        monkeypatch.setattr(speech_tasks, "CancelledError", asyncio.CancelledError)
 
         asyncio.run(
-            driver_module._process_speech_sequence([blows_up, _Index(), _Done()])
+            speech_tasks._process_speech_sequence([blows_up, _Index(), _Done()])
         )
 
         assert ran == ["index", "done"]
@@ -778,6 +833,37 @@ class TestSettings:
     _set_x pairs into a real `x` property, matching what NVDA's
     AutoPropertyObject does for the driver at runtime."""
 
+    @pytest.mark.parametrize(
+        "setting, field",
+        [
+            ("_set_night_mode", "night_mode"),
+            ("_set_normalize_audio", "normalize"),
+            ("_set_structural_reading", "structural_reading"),
+        ],
+    )
+    def test_each_audio_setting_reaches_its_own_task_effect(
+        self, driver, setting, field
+    ):
+        getattr(driver, setting)(True)
+
+        effects = driver._task_effects()
+
+        switched_on = [
+            name
+            for name in ("normalize", "night_mode", "structural_reading")
+            if getattr(effects, name)
+        ]
+        assert switched_on == [field]
+        assert (effects.spatial_audio, effects.pan) == (False, 0.0)
+
+    def test_spatial_audio_takes_the_focus_pan(self, driver, monkeypatch):
+        monkeypatch.setattr(driver_module, "_get_focus_pan", lambda: 0.3)
+        driver._set_spatial_audio(True)
+
+        effects = driver._task_effects()
+
+        assert (effects.spatial_audio, effects.pan) == (True, 0.3)
+
     def test_rate_round_trips_through_percent_param(self, driver):
         driver.rate = 0
         assert driver.rate == 0
@@ -786,10 +872,10 @@ class TestSettings:
 
     def test_volume_updates_the_player_gain(self, driver):
         _first_player(driver)
-        driver._player.setVolume = MagicMock()
+        driver._sequencer.player.setVolume = MagicMock()
         driver.volume = 42
         assert driver.volume == 42
-        driver._player.setVolume.assert_called_once_with(all=0.42)
+        driver._sequencer.player.setVolume.assert_called_once_with(all=0.42)
 
     def test_a_player_created_after_a_volume_change_gets_that_volume(
         self, driver, monkeypatch
@@ -956,7 +1042,7 @@ class TestSpeechTaskExecution:
         async def _fake_run_in_executor(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _fake_run_in_executor)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _fake_run_in_executor)
 
         yield
         phrase_cache.clear()
@@ -1142,7 +1228,7 @@ class TestStartupPreload:
 
     def test_speech_waits_for_the_load_then_plays(self, pending_driver, fake_backend):
         spoken = []
-        pending_driver._speak_now = spoken.append
+        pending_driver._sequencer.speak_now = spoken.append
 
         pending_driver.speak(["hi"])
 
@@ -1152,7 +1238,7 @@ class TestStartupPreload:
 
     def test_the_latest_deferred_utterance_wins(self, pending_driver, fake_backend):
         spoken = []
-        pending_driver._speak_now = spoken.append
+        pending_driver._sequencer.speak_now = spoken.append
 
         pending_driver.speak(["a"])
         pending_driver.speak(["b"])
@@ -1163,7 +1249,7 @@ class TestStartupPreload:
 
     def test_cancel_drops_a_deferred_utterance(self, pending_driver, fake_backend):
         spoken = []
-        pending_driver._speak_now = spoken.append
+        pending_driver._sequencer.speak_now = spoken.append
 
         pending_driver.speak(["stale"])
         pending_driver.cancel()
@@ -1212,7 +1298,7 @@ class TestStartupPreload:
         self, pending_driver, fake_backend
     ):
         spoken = []
-        pending_driver._speak_now = spoken.append
+        pending_driver._sequencer.speak_now = spoken.append
         pending_driver.speak(["x"])
         voice = pending_driver.tts.speech_options.voice
 
@@ -1232,7 +1318,7 @@ class TestFailedStartupLoad:
         wait_until(lambda: log.exception.called)
         fake_backend.raise_on_load_voice(None)
         spoken = []
-        d._speak_now = spoken.append
+        d._sequencer.speak_now = spoken.append
 
         d.speak(["again"])
 
@@ -1415,7 +1501,7 @@ class TestVoiceSwitch:
         self, switch_driver, fake_backend
     ):
         spoken = []
-        switch_driver._speak_now = spoken.append
+        switch_driver._sequencer.speak_now = spoken.append
         fake_backend.release.clear()
         switch_driver._set_voice(OTHER_KEY)
 
@@ -1526,7 +1612,7 @@ class TestVoiceSwitch:
             lambda func, *a, **kw: queued.append(lambda: func(*a, **kw)),
         )
         spoken = []
-        switch_driver._speak_now = spoken.append
+        switch_driver._sequencer.speak_now = spoken.append
         switch_driver._set_voice(VOICE_KEY)
 
         switch_driver.speak(["x"])
@@ -1540,7 +1626,7 @@ class TestVoiceSwitch:
         self, switch_driver, fake_backend
     ):
         spoken = []
-        switch_driver._speak_now = spoken.append
+        switch_driver._sequencer.speak_now = spoken.append
         fake_backend.release.clear()
         sequence = ["a", _lang_change_command("fr_FR"), "b"]
 
@@ -1556,24 +1642,28 @@ class TestVoiceSwitch:
         self, switch_driver
     ):
         older, newer = ["a"], ["b"]
-        switch_driver._deferred_speech = newer
+        switch_driver._sequencer.deferred = newer
         driver_module.synthDoneSpeaking.notify.reset_mock()
 
-        switch_driver._on_deferred_load_failed(older, VoiceLoadError("corrupt"))
+        switch_driver._sequencer._on_deferred_load_failed(
+            older, VoiceLoadError("corrupt")
+        )
 
-        assert switch_driver._deferred_speech is newer
+        assert switch_driver._sequencer.deferred is newer
         driver_module.synthDoneSpeaking.notify.assert_not_called()
 
     def test_a_language_voice_failure_drops_the_utterance_that_needed_it(
         self, switch_driver
     ):
         sequence = ["a"]
-        switch_driver._deferred_speech = sequence
+        switch_driver._sequencer.deferred = sequence
         driver_module.synthDoneSpeaking.notify.reset_mock()
 
-        switch_driver._on_deferred_load_failed(sequence, VoiceLoadError("corrupt"))
+        switch_driver._sequencer._on_deferred_load_failed(
+            sequence, VoiceLoadError("corrupt")
+        )
 
-        assert switch_driver._deferred_speech is None
+        assert switch_driver._sequencer.deferred is None
         driver_module.synthDoneSpeaking.notify.assert_called()
 
     def test_a_late_load_after_the_app_is_gone_logs_nothing_at_error(
@@ -1748,7 +1838,7 @@ class TestSentencePause:
     def test_forwards_sentence_silence_ms_to_built_speech_tasks(self, driver):
         """Ensure built speech tasks carry the configured sentence_silence_ms."""
         driver.sentence_pause = 40
-        tasks = driver._build_speech_tasks(["First sentence. Second sentence."])
+        tasks = driver._sequencer.build_tasks(["First sentence. Second sentence."])
         speech_task = next(t for t in tasks if isinstance(t, SpeechTask))
         assert speech_task.task.speech_options.sentence_silence_ms == 200
 
@@ -1787,7 +1877,7 @@ class TestSentencePause:
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
 
         async def _gen():
             yield b"\x00\x10"
@@ -1841,7 +1931,7 @@ class TestSentencePause:
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
         driver_module.phrase_cache.clear()
 
         is_say_all = False
@@ -1965,7 +2055,7 @@ class TestRateLengthScaleSplit:
         driver.rate = 25  # raw 10 -> 1.0x (length_scale=1.0, tts.rate=10)
 
         with driver.tts.create_synthesis_context():
-            tasks = driver._build_speech_tasks(
+            tasks = driver._sequencer.build_tasks(
                 [
                     "normal start",
                     _rate_command(100),
@@ -1982,17 +2072,17 @@ class TestRateLengthScaleSplit:
         assert driver.tts.rate == 10
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(1.0)
 
-        speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
-        assert [t.task.speech_options.rate for t in speech_tasks] == [10, 28, 10, 20]
-        assert speech_tasks[0].length_scale == pytest.approx(1.0)
-        assert speech_tasks[1].length_scale == pytest.approx(0.75)
-        assert speech_tasks[2].length_scale == pytest.approx(1.0)
-        assert speech_tasks[3].length_scale == pytest.approx(0.75)
+        spoken = [t for t in tasks if isinstance(t, SpeechTask)]
+        assert [t.task.speech_options.rate for t in spoken] == [10, 28, 10, 20]
+        assert spoken[0].length_scale == pytest.approx(1.0)
+        assert spoken[1].length_scale == pytest.approx(0.75)
+        assert spoken[2].length_scale == pytest.approx(1.0)
+        assert spoken[3].length_scale == pytest.approx(0.75)
 
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
         observed_length_scales = []
         orig_synthesize = fake_backend.synthesize
 
@@ -2004,7 +2094,7 @@ class TestRateLengthScaleSplit:
 
         monkeypatch.setattr(fake_backend, "synthesize", _recording_synthesize)
 
-        asyncio.run(speech_tasks[1]())
+        asyncio.run(spoken[1]())
         assert observed_length_scales == [pytest.approx(0.75)]
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(1.0)
 
@@ -2069,7 +2159,7 @@ class TestRateLengthScaleSplit:
         assert cache.get("ok", VOICE_KEY, 50, 100, 50) == [b"\x01\x02"]
 
         with driver.tts.create_synthesis_context():
-            driver._build_speech_tasks(
+            driver._sequencer.build_tasks(
                 [
                     "normal",
                     _rate_command(25),
@@ -2088,7 +2178,7 @@ class TestRateLengthScaleSplit:
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
         driver_module.phrase_cache.clear()
 
         class _RejectingScaleVoice:
@@ -2153,11 +2243,11 @@ class TestRateLengthScaleSplit:
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
         driver.rate = 25  # base length_scale = 1.0
 
         with driver.tts.create_synthesis_context():
-            tasks = driver._build_speech_tasks([_rate_command(100), "fast segment"])
+            tasks = driver._sequencer.build_tasks([_rate_command(100), "fast segment"])
         fast_task = next(t for t in tasks if isinstance(t, SpeechTask))
 
         orig_set = fake_backend.set_synth_options
@@ -2189,7 +2279,7 @@ class TestRateLengthScaleSplit:
         # Next ordinary speech resynchronizes length_scale back to 1.0 automatically.
         fail_restore = False
         with driver.tts.create_synthesis_context():
-            driver._build_speech_tasks(["ordinary speech"])
+            driver._sequencer.build_tasks(["ordinary speech"])
         voice = driver.tts.speech_options.voice
         assert voice.length_scale == pytest.approx(1.0)
         assert driver._rate_scale.pushed_length_scale == (
@@ -2212,7 +2302,7 @@ class TestRateLengthScaleSplit:
     ):
         default_rate = driver.tts.rate
         with driver.tts.create_synthesis_context():
-            tasks = driver._build_speech_tasks(
+            tasks = driver._sequencer.build_tasks(
                 ["a", _rate_command(100), "b", _rate_command(is_default=True), "c"]
             )
 
@@ -2268,7 +2358,7 @@ class TestRateLengthScaleSplit:
         """Ensure a driver scale/rate update mid-task is not overwritten by task restore."""
         driver.rate = 25  # persistent length_scale = 1.0
         with driver.tts.create_synthesis_context():
-            tasks = driver._build_speech_tasks([_rate_command(100), "inline fast"])
+            tasks = driver._sequencer.build_tasks([_rate_command(100), "inline fast"])
         fast_task = next(t for t in tasks if isinstance(t, SpeechTask))
 
         voice = driver.tts.speech_options.voice
@@ -2281,7 +2371,7 @@ class TestRateLengthScaleSplit:
             async def _fake_executor(func, *args, **kwargs):
                 return func(*args, **kwargs)
 
-            monkeypatch.setattr(driver_module, "run_in_executor", _fake_executor)
+            monkeypatch.setattr(speech_tasks, "run_in_executor", _fake_executor)
             orig_synth = fake_backend.synthesize
 
             async def _pausing_synth(backend_voice_id, *args, **kwargs):
@@ -2321,7 +2411,7 @@ class TestRateLengthScaleSplit:
         async def _run_inline(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(driver_module, "run_in_executor", _run_inline)
+        monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
         driver_module.phrase_cache.clear()
 
         float32_067 = struct.unpack("f", struct.pack("f", 0.67))[0]
@@ -2408,7 +2498,7 @@ class TestRateLengthScaleSplit:
                     return res
                 return func(*args, **kwargs)
 
-            monkeypatch.setattr(driver_module, "run_in_executor", _fake_executor)
+            monkeypatch.setattr(speech_tasks, "run_in_executor", _fake_executor)
 
             async def _gen():
                 yield b"\x00\x00"
@@ -2461,7 +2551,7 @@ class TestRateLengthScaleSplit:
         assert voice.length_scale == pytest.approx(1.0)
 
         with driver.tts.create_synthesis_context():
-            driver._build_speech_tasks(["after reload"])
+            driver._sequencer.build_tasks(["after reload"])
         assert voice.length_scale == pytest.approx(0.75)
         assert driver._rate_scale.pushed_length_scale == (
             voice,
@@ -2510,7 +2600,7 @@ class TestRateLengthScaleSplit:
                     return res
                 return func(*args, **kwargs)
 
-            monkeypatch.setattr(driver_module, "run_in_executor", _fake_executor)
+            monkeypatch.setattr(speech_tasks, "run_in_executor", _fake_executor)
 
             async def _blocking_gen():
                 events.append(("synth_task1", voice.length_scale))

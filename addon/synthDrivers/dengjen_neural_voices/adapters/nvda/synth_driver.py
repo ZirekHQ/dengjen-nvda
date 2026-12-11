@@ -1,9 +1,5 @@
-import asyncio as _std_asyncio
-import math
 import typing
-from asyncio.exceptions import CancelledError as AsyncioCancelledError
 from contextlib import suppress
-from functools import partial
 
 import addonHandler
 import config
@@ -15,7 +11,6 @@ from autoSettingsUtils.driverSetting import (
 )
 from logHandler import log
 from nvwave import WavePlayer
-from speech import sayAll
 from speech.commands import (
     BreakCommand,
     IndexCommand,
@@ -35,49 +30,17 @@ from synthDriverHandler import (
 )
 
 from ... import aio
-from ...aio import (
-    CancelledError,
-    asyncio,
-    asyncio_cancel_task,
-    asyncio_coroutine_to_concurrent_future,
-    run_in_executor,
-)
-from ...const import FALLBACK_SPEAKER_NAME
-from ...domain.audio_processing import AudioStreamProcessor
 from ...domain.phrase_cache import phrase_cache
-from ...domain.structural_reading import split_into_segments
-from ...domain.tts_system import (
-    DengjenTextToSpeechSystem,
-    SpeechOptions,
-    VoiceNotFoundError,
-)
+from ...domain.tts_system import DengjenTextToSpeechSystem, SpeechOptions
 from ...helpers import update_displaied_params_on_voice_change
 from ...ports.tts_backend import BackendUnavailableError
-from .rate_scale import RateScale, voice_lock, voice_scale_state
+from .rate_scale import RateScale
+from .speech_sequencer import SequencerHooks, SpeechSequencer, TaskEffects
 from .voice_switch import SwitchHooks, VoiceSwitch, valid_voices
 
 addonHandler.initTranslation()
 
-_DEFAULT_SAY_ALL_SENTENCE_SILENCE_MS = 50
 _MAX_SENTENCE_PAUSE_MS = 500
-
-
-async def _await_uncancellable(aw):
-    """Await `aw` to completion before propagating any pending task cancellation."""
-    fut = _std_asyncio.ensure_future(aw)
-    cancelled = False
-    while not fut.done():
-        try:
-            await _std_asyncio.shield(fut)
-        except AsyncioCancelledError:
-            if fut.done() and fut.cancelled():
-                raise
-            cancelled = True
-    if cancelled:
-        if not fut.cancelled():
-            _ = fut.exception()
-        raise AsyncioCancelledError
-    return fut.result()
 
 
 def _bootstrap_backend():  # pragma: no cover
@@ -102,36 +65,6 @@ def _bootstrap_backend():  # pragma: no cover
     return backend
 
 
-class DoneSpeakingTask:
-    """Waits on every player used by the sequence, not just one -- a
-    mid-sequence LangChangeCommand can switch to a voice with a different
-    sample rate, and each rate gets its own WavePlayer (see
-    _get_or_create_player)."""
-
-    __slots__ = ["on_index_reached", "players"]
-
-    def __init__(self, players, on_index_reached):
-        self.players = players
-        self.on_index_reached = on_index_reached
-
-    async def __call__(self):
-        for player in self.players:
-            await run_in_executor(player.idle)
-        await run_in_executor(self.on_index_reached, None)
-
-
-class IndexReachedTask:
-    __slots__ = ["callback", "index_list"]
-
-    def __init__(self, callback, index_list):
-        self.callback = callback
-        self.index_list = index_list
-
-    async def __call__(self):
-        for index in self.index_list:
-            await run_in_executor(self.callback, index)
-
-
 def _get_focus_pan() -> float:
     try:
         import api
@@ -151,261 +84,6 @@ def _get_focus_pan() -> float:
         return 0.0
 
 
-class SpeechTask:
-    __slots__ = [
-        "length_scale",
-        "night_mode",
-        "normalize",
-        "on_scale_restore_error",
-        "pan",
-        "player",
-        "spatial_audio",
-        "speaker",
-        "task",
-    ]
-
-    def __init__(
-        self,
-        task,
-        player,
-        normalize=False,
-        spatial_audio=False,
-        night_mode=False,
-        pan=0.0,
-        speaker=None,
-        length_scale=None,
-        on_scale_restore_error=None,
-    ):
-        self.task = task
-        self.player = player
-        self.normalize = normalize
-        self.spatial_audio = spatial_audio
-        self.night_mode = night_mode
-        self.pan = pan
-        self.speaker = speaker
-        self.length_scale = length_scale
-        self.on_scale_restore_error = on_scale_restore_error
-
-    def _check_cache(
-        self, voice_key, rate, volume, pitch, speaker, sentence_silence_ms=None
-    ):
-        if self.spatial_audio:
-            return None
-        return phrase_cache.get(
-            self.task.text,
-            voice_key,
-            rate,
-            volume,
-            pitch,
-            normalize=self.normalize,
-            night_mode=self.night_mode,
-            speaker=speaker,
-            sentence_silence_ms=sentence_silence_ms,
-        )
-
-    async def _play_chunks(self, chunks):
-        feed_func = self.player.feed
-        for chunk in chunks:
-            await run_in_executor(feed_func, chunk)
-        await run_in_executor(self.player.sync)
-
-    def _create_processor(self):
-        if not (self.night_mode or self.normalize or self.spatial_audio):
-            return None
-        pan = self.pan if self.spatial_audio else 0.0
-        return AudioStreamProcessor(
-            normalize=self.normalize,
-            night_mode=self.night_mode,
-            spatial_audio=self.spatial_audio,
-            pan=pan,
-        )
-
-    async def _synthesize_and_stream(self, processor):
-        collected = []
-        feed_func = self.player.feed
-        async for wave_samples in self.task.generate_audio():
-            chunk = wave_samples
-            if processor is not None:
-                chunk = await run_in_executor(processor.process_chunk, chunk)
-            if chunk:
-                collected.append(chunk)
-                await run_in_executor(feed_func, chunk)
-        if processor is not None:
-            final_chunk = await run_in_executor(processor.flush)
-            if final_chunk:
-                collected.append(final_chunk)
-                await run_in_executor(feed_func, final_chunk)
-        await run_in_executor(self.player.sync)
-        return collected
-
-    async def _apply_temporary_length_scale(self, voice, restore_box):
-        """Temporarily override `voice.length_scale` when requested for this task.
-
-        Populates `restore_box` with `[orig, start_version]` atomically under
-        `state.io_lock` as soon as the override write succeeds so a concurrent
-        cancellation cannot skip restoration.
-        """
-        if self.length_scale is None:
-            return False
-
-        def _apply_ls():
-            state = voice_scale_state(voice)
-            with state.io_lock:
-                start_version = state.version
-                orig = voice.length_scale
-                if orig is not None and math.isclose(
-                    orig, self.length_scale, rel_tol=1e-4, abs_tol=1e-4
-                ):
-                    return False
-                voice.length_scale = self.length_scale
-                state.active_override = True
-                restore_box[:] = [orig, start_version]
-                return True
-
-        return await _await_uncancellable(run_in_executor(_apply_ls))
-
-    async def _restore_length_scale(self, voice, orig, start_version):
-        """Restore `voice.length_scale` (or apply a newer persistent setting)."""
-
-        def _set_ls():
-            state = voice_scale_state(voice)
-            with state.io_lock:
-                target = (
-                    state.persistent_length_scale
-                    if state.version != start_version
-                    else orig
-                )
-                state.active_override = False
-                try:
-                    voice.length_scale = target
-                    return True
-                except Exception:
-                    log.warning(
-                        "Failed restoring voice length_scale after task override",
-                        exc_info=True,
-                    )
-                    return False
-
-        restored = await _await_uncancellable(run_in_executor(_set_ls))
-        if not restored and self.on_scale_restore_error is not None:
-            self.on_scale_restore_error()
-
-    async def _apply_temporary_speaker(self, voice, restore_box):
-        """Temporarily override `voice.speaker` when requested for this task."""
-
-        def _apply_spk():
-            orig = getattr(voice, "speaker", None)
-            speaker = self.speaker if self.speaker is not None else orig
-            if self.speaker is None or self.speaker == orig:
-                return speaker, True
-            try:
-                voice.speaker = self.speaker
-            except Exception:
-                log.debug("Failed setting task speaker", exc_info=True)
-                return speaker, False
-            restore_box[:] = [orig]
-            return speaker, True
-
-        return await _await_uncancellable(run_in_executor(_apply_spk))
-
-    @staticmethod
-    async def _restore_speaker(voice, orig):
-        """Restore `voice.speaker` after a per-task override."""
-
-        def _set_spk():
-            try:
-                voice.speaker = orig
-            except Exception:
-                log.warning(
-                    "Failed restoring voice speaker after task override",
-                    exc_info=True,
-                )
-
-        await _await_uncancellable(run_in_executor(_set_spk))
-
-    def _should_cache(self, collected_chunks, applied_custom_ls, speaker_applied):
-        return (
-            not self.spatial_audio
-            and not applied_custom_ls
-            and bool(collected_chunks)
-            and speaker_applied
-        )
-
-    async def __call__(self):
-        """Synthesize and feed the task's audio to the output player."""
-        if sayAll.SayAllHandler.isRunning():
-            self.task.text = self.task.text.replace("\n", " ")
-            self.task.speech_options.sentence_silence_ms = max(
-                self.task.speech_options.sentence_silence_ms or 0,
-                _DEFAULT_SAY_ALL_SENTENCE_SILENCE_MS,
-            )
-
-        voice = self.task.speech_options.voice
-        voice_key = voice.key
-        async with voice_lock(voice):
-            speaker_restore_box = []
-            ls_restore_box = []
-            try:
-                speaker, speaker_applied = await self._apply_temporary_speaker(
-                    voice, speaker_restore_box
-                )
-                applied_custom_ls = await self._apply_temporary_length_scale(
-                    voice, ls_restore_box
-                )
-                rate = self.task.speech_options.rate
-                volume = self.task.speech_options.volume
-                pitch = self.task.speech_options.pitch
-                sentence_silence_ms = self.task.speech_options.sentence_silence_ms
-
-                if not applied_custom_ls:
-                    cached = self._check_cache(
-                        voice_key, rate, volume, pitch, speaker, sentence_silence_ms
-                    )
-                    if cached is not None:
-                        await self._play_chunks(cached)
-                        return
-
-                processor = self._create_processor()
-                collected_chunks = await self._synthesize_and_stream(processor)
-
-                if self._should_cache(
-                    collected_chunks, applied_custom_ls, speaker_applied
-                ):
-                    phrase_cache.put(
-                        self.task.text,
-                        voice_key,
-                        rate,
-                        volume,
-                        pitch,
-                        self.normalize,
-                        self.night_mode,
-                        collected_chunks,
-                        speaker=speaker,
-                        sentence_silence_ms=sentence_silence_ms,
-                    )
-            finally:
-                try:
-                    if ls_restore_box:
-                        await self._restore_length_scale(
-                            voice, ls_restore_box[0], ls_restore_box[1]
-                        )
-                finally:
-                    if speaker_restore_box:
-                        await self._restore_speaker(voice, speaker_restore_box[0])
-
-
-class BreakTask:
-    __slots__ = ["player", "task"]
-
-    def __init__(self, task, player):
-        self.task = task
-        self.player = player
-
-    async def __call__(self):
-        await run_in_executor(self.player.feed, self.task.generate_audio())
-        await run_in_executor(self.player.sync)
-
-
 def speaker_setting():
     """Factory function for creating speaker setting."""
     return DriverSetting(
@@ -418,27 +96,6 @@ def speaker_setting():
 
 def create_wave_player(sample_rate, channels=1):
     return WavePlayer(channels=channels, samplesPerSec=sample_rate, bitsPerSample=16)
-
-
-async def _process_speech_sequence(speech_seq):
-    failed = False
-    for task in speech_seq:
-        if failed and not isinstance(task, (IndexReachedTask, DoneSpeakingTask)):
-            continue
-        try:
-            await task()
-        except (AsyncioCancelledError, CancelledError):
-            log.debug(f"Canceled speech task {task}", exc_info=True)
-            break
-        except Exception:
-            log.exception(f"Failed to execute speech task {task}", exc_info=True)
-            failed = True
-
-
-@asyncio_coroutine_to_concurrent_future
-async def process_speech(speech_seq):
-    speech_task = _process_speech_sequence(speech_seq)
-    return asyncio.get_running_loop().create_task(speech_task)
 
 
 class SynthDriver(NvdaSynthDriver):
@@ -508,14 +165,23 @@ class SynthDriver(NvdaSynthDriver):
                 forget_cached_choices=self._forget_cached_choices,
             ),
         )
+        self._sequencer = SpeechSequencer(
+            lambda: self.tts,
+            self._rate_scale,
+            self._voice_switch,
+            SequencerHooks(
+                scaled_voice=lambda: self._scaled_voice,
+                player_for=self._get_or_create_player,
+                effects=self._task_effects,
+                watch_load=self._watch_load,
+                on_voice_ready=self._on_voice_ready,
+                on_index_reached=self._on_index_reached,
+            ),
+        )
         self.tts = None
         super().__init__()
 
-        self._current_task = None
-        self._player = None
         self._players = {}
-        self._active_players = set()
-        self._deferred_speech = None
         self._scaled_voice = None
         self._terminated = False
         try:
@@ -568,58 +234,11 @@ class SynthDriver(NvdaSynthDriver):
         for player in self._players.values():
             player.close()
         self._players.clear()
-        self._player = None
-        self._active_players = set()
+        self._sequencer.release_players()
         self._rate_scale.pushed_length_scale = None
 
     def speak(self, speechSequence):
-        if self.tts is None:
-            log.error("speak() called with no TTS backend available; dropping speech.")
-            return
-        needed = self._voices_needed(speechSequence)
-        if self._ready_to_speak(needed):
-            self._speak_now(speechSequence)
-            return
-        self._deferred_speech = speechSequence
-        self._watch_load(needed[0], self._on_voice_ready, self._on_load_failed)
-        for voice in needed[1:]:
-            self._watch_load(
-                voice,
-                self._flush_deferred,
-                partial(self._on_deferred_load_failed, speechSequence),
-                current_only=False,
-            )
-
-    def _voices_needed(self, speech_sequence):
-        current = self.tts.speech_options.voice
-        voices = [current]
-        default_lang = self.tts.language
-        for item in speech_sequence:
-            if type(item) is not LangChangeCommand:
-                continue
-            lang = default_lang if item.isDefault else item.lang
-            with suppress(VoiceNotFoundError):
-                current = self.tts.voice_for_language(lang, current=current)
-                voices.append(current)
-        return voices
-
-    def _ready_to_speak(self, voices):
-        return (
-            not self._voice_switch.in_progress
-            and self._scaled_voice is voices[0]
-            and all(voice.is_loaded for voice in voices)
-        )
-
-    def _flush_deferred(self):
-        pending = self._deferred_speech
-        if pending is None or not self._ready_to_speak(self._voices_needed(pending)):
-            return
-        self._deferred_speech = None
-        self._speak_now(pending)
-
-    def _speak_now(self, speech_sequence):
-        with self.tts.create_synthesis_context():
-            self._fast_prepare_and_run_speech_task(speech_sequence)
+        self._sequencer.speak(speechSequence)
 
     def _watch_load(self, voice, on_ready, on_failed, current_only=True):
         def hand_off(future):
@@ -649,7 +268,7 @@ class SynthDriver(NvdaSynthDriver):
             self._reapply_scale_settings()
         if self._current_speaker is None:
             self._current_speaker = voice.default_speaker
-        self._flush_deferred()
+        self._sequencer.flush_deferred()
 
     def _on_startup_voice_ready(self):
         self._forget_cached_choices()
@@ -663,16 +282,7 @@ class SynthDriver(NvdaSynthDriver):
             log.exception("Failed to update Speech GUI", exc_info=True)
 
     def _on_load_failed(self, error):
-        dropped, self._deferred_speech = self._deferred_speech, None
-        log.exception("Failed to load the current voice", exc_info=error)
-        if dropped is not None:
-            self._on_index_reached(None)
-
-    def _on_deferred_load_failed(self, sequence, error):
-        if self._deferred_speech is sequence:
-            self._on_load_failed(error)
-        else:
-            log.error("Failed to load a language voice", exc_info=error)
+        self._sequencer.on_load_failed(error)
 
     def _on_startup_load_failed(self, error):
         self._on_load_failed(error)
@@ -680,127 +290,15 @@ class SynthDriver(NvdaSynthDriver):
         if getSynth() is self:
             findAndSetNextSynth(self.name)
 
-    def _fast_prepare_and_run_speech_task(self, speech_sequence):
-        self.cancel()
-        self._current_task = process_speech(
-            self._build_speech_tasks(speech_sequence)
-        ).result()
-
-    def _build_speech_tasks(self, speech_sequence):
-        """Convert an NVDA speech sequence into executable speech and break tasks."""
-        self._rate_scale.sync_length_scale()
-        speech_seq = []
-        text_list = []
-        index_command_list = []
-        default_lang = self.tts.language
-        default_raw_rate = self._rate_scale.raw_engine_rate
-        capture_length_scale = any(
-            type(item) in (RateCommand, LangChangeCommand) for item in speech_sequence
+    def _task_effects(self):
+        spatial = self._get_spatial_audio()
+        return TaskEffects(
+            normalize=self._get_normalize_audio(),
+            spatial_audio=spatial,
+            night_mode=self._get_night_mode(),
+            structural_reading=self._get_structural_reading(),
+            pan=_get_focus_pan() if spatial else 0.0,
         )
-        self._player = self._get_or_create_player(
-            self.tts.speech_options.voice.sample_rate
-        )
-        players_used = {self._player}
-        try:
-            for item in speech_sequence:
-                item_type = type(item)
-                if item_type is IndexCommand:
-                    index_command_list.append(item.index)
-                    continue
-                if item_type is str:
-                    text_list.append(item)
-                    continue
-
-                if text_list:
-                    speech_seq.extend(
-                        self._create_speech_tasks(
-                            text_list, capture_length_scale=capture_length_scale
-                        )
-                    )
-                    text_list.clear()
-                break_task = self._apply_speech_command(
-                    item, default_lang, default_raw_rate
-                )
-                if break_task is not None:
-                    speech_seq.append(break_task)
-                players_used.add(self._player)
-            if text_list:
-                speech_seq.extend(
-                    self._create_speech_tasks(
-                        text_list, capture_length_scale=capture_length_scale
-                    )
-                )
-        finally:
-            if self._rate_scale.raw_engine_rate != default_raw_rate:
-                self._rate_scale.restore_raw_engine_rate(
-                    default_raw_rate, push_scale=False
-                )
-        if index_command_list:
-            speech_seq.append(
-                IndexReachedTask(self._on_index_reached, index_command_list)
-            )
-        speech_seq.append(DoneSpeakingTask(players_used, self._on_index_reached))
-        self._active_players = players_used
-        return speech_seq
-
-    def _create_speech_tasks(self, text_list, *, capture_length_scale=False):
-        joined_text = "\n".join(text_list)
-        do_norm = self._get_normalize_audio()
-        do_spatial = self._get_spatial_audio()
-        do_night = self._get_night_mode()
-        do_struct = self._get_structural_reading()
-        pan = _get_focus_pan() if do_spatial else 0.0
-
-        voice = self.tts.speech_options.voice
-        task_ls = (
-            self._rate_scale.task_length_scale(voice) if capture_length_scale else None
-        )
-        on_restore_err = (
-            self._rate_scale.invalidate_pushed_length_scale
-            if task_ls is not None
-            else None
-        )
-        if (
-            do_struct
-            and getattr(voice, "is_multi_speaker", False)
-            and len(getattr(voice, "speaker_names", [])) >= 2
-        ):
-            default_spk = self._active_speaker(voice)
-            spk_names = voice.speaker_names
-            alt_spk = spk_names[1] if spk_names[0] == default_spk else spk_names[0]
-            segments = split_into_segments(
-                joined_text, default_speaker=default_spk, alt_speaker=alt_spk
-            )
-            tasks = []
-            for seg in segments:
-                tasks.append(
-                    SpeechTask(
-                        self.tts.create_speech_provider(seg.text),
-                        self._player,
-                        normalize=do_norm,
-                        spatial_audio=do_spatial,
-                        night_mode=do_night,
-                        pan=pan,
-                        speaker=seg.speaker_name,
-                        length_scale=task_ls,
-                        on_scale_restore_error=on_restore_err,
-                    )
-                )
-            return tasks
-
-        return [
-            SpeechTask(
-                self.tts.create_speech_provider(joined_text),
-                self._player,
-                normalize=do_norm,
-                spatial_audio=do_spatial,
-                night_mode=do_night,
-                pan=pan,
-                speaker=self._active_speaker(voice),
-                length_scale=task_ls,
-                on_scale_restore_error=on_restore_err,
-            )
-        ]
 
     @property
     def _current_speaker(self):
@@ -810,55 +308,11 @@ class SynthDriver(NvdaSynthDriver):
     def _current_speaker(self, speaker):
         self._voice_switch.current_speaker = speaker
 
-    def _active_speaker(self, voice):
-        spk = self._current_speaker
-        if spk is None:
-            spk = getattr(voice, "default_speaker", None)
-        if spk is None:
-            with suppress(Exception):
-                spk = voice.speaker
-        if spk is None:
-            spk = FALLBACK_SPEAKER_NAME
-        self._current_speaker = spk
-        return spk
-
-    def _apply_speech_command(self, item, default_lang, default_raw_rate=None):
-        """Apply an inline NVDA speech command to the active synthesis context."""
-        item_type = type(item)
-        if item_type is BreakCommand:
-            return BreakTask(
-                self.tts.create_break_provider(item.time),
-                self._player,
-            )
-        if item_type is LangChangeCommand:
-            with suppress(VoiceNotFoundError):
-                self.tts.language = default_lang if item.isDefault else item.lang
-            voice = self.tts.speech_options.voice
-            self._player = self._get_or_create_player(voice.sample_rate)
-            self._rate_scale.apply_rate_split(push_scale=False)
-        elif item_type is RateCommand:
-            if getattr(item, "isDefault", False):
-                self._rate_scale.restore_raw_engine_rate(
-                    default_raw_rate, push_scale=False
-                )
-            else:
-                self._rate_scale.set_inline_rate(item.newValue)
-        elif item_type is VolumeCommand:
-            self.tts.volume = item.newValue
-        elif item_type is PitchCommand:
-            self.tts.pitch = item.newValue
-        return None
-
     def cancel(self):
-        self._deferred_speech = None
-        if self._current_task is not None:
-            asyncio_cancel_task(self._current_task)
-        for player in self._active_players:
-            player.stop()
+        self._sequencer.cancel()
 
     def pause(self, switch):
-        for player in self._active_players:
-            player.pause(switch)
+        self._sequencer.pause(switch)
 
     def _on_index_reached(self, index):
         if index is not None:
@@ -886,7 +340,6 @@ class SynthDriver(NvdaSynthDriver):
     def _set_spatial_audio(self, value):
         self._spatial_audio_enabled = bool(value)
         phrase_cache.clear()
-        self._player = None
 
     def _get_structural_reading(self):
         return getattr(self, "_structural_reading_enabled", False)
