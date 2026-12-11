@@ -254,7 +254,10 @@ class SpeechSequencer:
         tts = self._tts()
         item_type = type(item)
         if item_type is BreakCommand:
-            return BreakTask(tts.create_break_provider(item.time), self.player)
+            channels = 2 if self._hooks.effects().spatial_audio else 1
+            return BreakTask(
+                tts.create_break_provider(item.time, channels), self.player
+            )
         if item_type is LangChangeCommand:
             with suppress(VoiceNotFoundError):
                 tts.language = default_lang if item.isDefault else item.lang

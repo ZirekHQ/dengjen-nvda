@@ -4,6 +4,7 @@ task building from the driver's audio settings, and cancel. The driver-level
 behaviour is pinned in test_synth_driver.py.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -18,7 +19,8 @@ from dengjen_neural_voices.adapters.nvda.speech_tasks import (
     DoneSpeakingTask,
     SpeechTask,
 )
-from speech.commands import LangChangeCommand
+from dengjen_neural_voices.domain.tts_system import SilenceProvider
+from speech.commands import BreakCommand, LangChangeCommand
 
 PLAIN = TaskEffects(
     normalize=False,
@@ -145,6 +147,30 @@ class TestBuildTasks:
             speech.player,
         ) == (True, True, True, -0.5, "player-16000")
         assert speech.speaker == "Alice"
+
+
+def _break(time_ms):
+    command = BreakCommand()
+    command.time = time_ms
+    return command
+
+
+def _pause_bytes(*, spatial_audio):
+    effects = replace(PLAIN, spatial_audio=spatial_audio)
+    tts = _tts(_voice("en", sample_rate=1000))
+    tts.create_break_provider.side_effect = lambda time_ms, channels=1: SilenceProvider(
+        time_ms, 1000, channels
+    )
+    pause, _done = _sequencer(tts, effects=effects).build_tasks([_break(100)])
+    return pause.task.generate_audio()
+
+
+class TestPauses:
+    def test_a_pause_on_a_mono_player_lasts_the_requested_time(self):
+        assert len(_pause_bytes(spatial_audio=False)) == 100 * 2
+
+    def test_a_pause_on_a_stereo_player_lasts_the_requested_time(self):
+        assert len(_pause_bytes(spatial_audio=True)) == 100 * 2 * 2
 
 
 class TestCancel:
