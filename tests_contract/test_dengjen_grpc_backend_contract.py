@@ -255,6 +255,32 @@ def test_rule049_load_voice_after_the_helper_was_killed_restarts_it(
     assert _speak_once(own_backend, voice_id)
 
 
+def test_an_option_read_after_the_helper_was_killed_restarts_it_once(
+    own_backend, downloaded_voice, monkeypatch
+):
+    loaded = own_backend.load_voice(downloaded_voice)
+    relaunches = _count_relaunches(monkeypatch)
+    dead = _kill_helper()
+
+    options = own_backend.get_synth_options(loaded.backend_voice_id)
+
+    assert options.length_scale == loaded.defaults.length_scale
+    assert len(relaunches) == 1
+    assert dengjen_grpc.GRPC_SERVER_PROCESS is not dead
+
+
+def test_an_option_set_after_the_helper_was_killed_survives_the_next_restart(
+    own_backend, downloaded_voice
+):
+    voice_id = own_backend.load_voice(downloaded_voice).backend_voice_id
+    _kill_helper()
+    own_backend.set_synth_options(voice_id, length_scale=1.7)
+    _kill_helper()
+
+    assert own_backend.get_synth_options(voice_id).length_scale == pytest.approx(1.7)
+    assert _speak_once(own_backend, voice_id)
+
+
 def test_rule049_load_voice_whose_restart_fails_raises_voice_load_error(
     own_backend, downloaded_voice, engine_exe_missing
 ):
