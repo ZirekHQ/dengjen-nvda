@@ -13,6 +13,7 @@ from ...aio import (
 )
 from ...domain.audio_processing import AudioStreamProcessor
 from ...domain.phrase_cache import phrase_cache
+from ...ports.tts_backend import EngineRestartError
 from .rate_scale import voice_lock, voice_scale_state
 
 _DEFAULT_SAY_ALL_SENTENCE_SILENCE_MS = 50
@@ -69,6 +70,7 @@ class SpeechTask:
         "loudness",
         "night_mode",
         "normalize",
+        "on_engine_lost",
         "on_scale_restore_error",
         "pan",
         "player",
@@ -89,7 +91,9 @@ class SpeechTask:
         length_scale=None,
         on_scale_restore_error=None,
         loudness=None,
+        on_engine_lost=None,
     ):
+        self.on_engine_lost = on_engine_lost
         self.loudness = loudness
         self.task = task
         self.player = player
@@ -334,6 +338,12 @@ class BreakTask:
         await run_in_executor(self.player.sync)
 
 
+def _report_lost_engine(task):
+    handler = getattr(task, "on_engine_lost", None)
+    if handler is not None:
+        handler()
+
+
 async def _process_speech_sequence(speech_seq):
     failed = False
     for task in speech_seq:
@@ -344,9 +354,11 @@ async def _process_speech_sequence(speech_seq):
         except (AsyncioCancelledError, CancelledError):
             log.debug(f"Canceled speech task {task}", exc_info=True)
             break
-        except Exception:
+        except Exception as error:
             log.exception(f"Failed to execute speech task {task}", exc_info=True)
             failed = True
+            if isinstance(error, EngineRestartError):
+                _report_lost_engine(task)
 
 
 @asyncio_coroutine_to_concurrent_future

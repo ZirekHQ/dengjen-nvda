@@ -33,6 +33,7 @@ from dengjen_neural_voices.domain import phrase_cache as phrase_cache_module
 from dengjen_neural_voices.domain import tts_system
 from dengjen_neural_voices.ports.tts_backend import (
     BackendUnavailableError,
+    EngineRestartError,
     LoadedVoice,
     SynthOptions,
     VoiceLoadError,
@@ -915,6 +916,92 @@ class TestProcessSpeechSequence:
         )
 
         assert ran == ["index", "done"]
+
+    def test_a_lost_engine_is_reported_once_by_the_task_that_hit_it(self, monkeypatch):
+        lost = []
+
+        class _Task:
+            on_engine_lost = staticmethod(lambda: lost.append("lost"))
+
+            async def __call__(self):
+                raise EngineRestartError("gone")
+
+        async def never_runs():
+            lost.append("should not run")
+
+        monkeypatch.setattr(driver_module.log, "exception", MagicMock())
+        monkeypatch.setattr(speech_tasks, "CancelledError", asyncio.CancelledError)
+
+        asyncio.run(speech_tasks._process_speech_sequence([_Task(), never_runs]))
+
+        assert lost == ["lost"]
+
+    def test_an_ordinary_task_error_does_not_report_a_lost_engine(self, monkeypatch):
+        lost = []
+
+        class _Task:
+            on_engine_lost = staticmethod(lambda: lost.append("lost"))
+
+            async def __call__(self):
+                raise ValueError("boom")
+
+        monkeypatch.setattr(driver_module.log, "exception", MagicMock())
+        monkeypatch.setattr(speech_tasks, "CancelledError", asyncio.CancelledError)
+
+        asyncio.run(speech_tasks._process_speech_sequence([_Task()]))
+
+        assert lost == []
+
+    def test_a_lost_engine_on_a_task_without_a_handler_does_not_raise(
+        self, monkeypatch
+    ):
+        class _Task:
+            async def __call__(self):
+                raise EngineRestartError("gone")
+
+        monkeypatch.setattr(driver_module.log, "exception", MagicMock())
+        monkeypatch.setattr(speech_tasks, "CancelledError", asyncio.CancelledError)
+
+        asyncio.run(speech_tasks._process_speech_sequence([_Task()]))
+
+
+class TestLostEngineFallsBackToAnotherSynth:
+    @pytest.fixture
+    def fallback(self, monkeypatch):
+        fallback = MagicMock(return_value=True)
+        monkeypatch.setattr(driver_module, "findAndSetNextSynth", fallback)
+        return fallback
+
+    def test_the_active_synth_hands_nvda_the_next_synth(
+        self, driver, fallback, monkeypatch
+    ):
+        monkeypatch.setattr(driver_module, "getSynth", lambda: driver)
+
+        driver._on_engine_lost()
+
+        fallback.assert_called_once_with("dengjen_neural_voices")
+
+    def test_a_synth_that_is_no_longer_active_leaves_nvda_alone(
+        self, driver, fallback, monkeypatch
+    ):
+        monkeypatch.setattr(driver_module, "getSynth", lambda: object())
+
+        driver._on_engine_lost()
+
+        fallback.assert_not_called()
+
+    def test_a_terminated_synth_leaves_nvda_alone(self, driver, fallback, monkeypatch):
+        monkeypatch.setattr(driver_module, "getSynth", lambda: driver)
+        driver.terminate()
+
+        driver._on_engine_lost()
+
+        fallback.assert_not_called()
+
+    def test_the_driver_gives_every_speech_task_its_handler(self, driver):
+        task = driver._sequencer.build_tasks(["hi"])[0]
+
+        assert task.on_engine_lost == driver._on_engine_lost
 
 
 class TestSettings:

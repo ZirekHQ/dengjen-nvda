@@ -75,6 +75,10 @@ class SynthesisError(BackendError):
     pass
 
 
+class EngineRestartError(SynthesisError):
+    pass
+
+
 # ------------------------------------------------------------------ protobuf messages
 
 
@@ -505,6 +509,7 @@ class World:
             BackendUnavailableError,
             VoiceLoadError,
             SynthesisError,
+            EngineRestartError,
         ):
             setattr(backend_port, cls.__name__, cls)
         ports = module(f"{PKG}.ports")

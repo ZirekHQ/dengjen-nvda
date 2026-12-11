@@ -160,6 +160,7 @@ class SynthDriver(NvdaSynthDriver):
                 on_voice_ready=self._on_voice_ready,
                 on_index_reached=self._on_index_reached,
                 loudness=LoudnessMemory(),
+                on_engine_lost=self._on_engine_lost,
             ),
         )
         self.tts = None
@@ -282,6 +283,18 @@ class SynthDriver(NvdaSynthDriver):
         # The constructor succeeded, so NVDA only learns of the failure from us.
         if getSynth() is self:
             findAndSetNextSynth(self.name)
+
+    def _on_engine_lost(self):
+        try:
+            wx.CallAfter(self._hand_over_to_another_synth)
+        except Exception:
+            log.debug("Dropped an engine-lost callback; wx is gone", exc_info=True)
+
+    def _hand_over_to_another_synth(self):
+        if self._terminated or getSynth() is not self:
+            return
+        log.error("The Dengjen engine could not be restarted. Switching synthesizer.")
+        findAndSetNextSynth(self.name)
 
     def _task_effects(self):
         return self._audio_settings.task_effects(focus_pan)

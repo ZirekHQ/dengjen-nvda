@@ -23,6 +23,7 @@ from ...helpers import BIN_DIRECTORY, import_bundled_library
 from ...japanese_dictionary import engine_environment as japanese_dictionary_environment
 from ...ports.tts_backend import (
     BackendUnavailableError,
+    EngineRestartError,
     LoadedVoice,
     SynthesisError,
     SynthOptions,
@@ -754,8 +755,8 @@ def _cancel_relaunch():
         log.debug("The relaunch loop closed before the relaunch was cancelled")
 
 
-async def _recover(voice_id):
-    """Join the running relaunch or start one, then raise the replay failure of ``voice_id``.
+async def _relaunched():
+    """Join the running relaunch or start one, and return the replay failures by voice.
 
     A second relaunch started while one runs would reap the first one's helper.
     The shield keeps one cancelled caller from cancelling the relaunch the others
@@ -763,7 +764,11 @@ async def _recover(voice_id):
     """
     if _STATE.closing:
         raise RuntimeError("the add-on is shutting down")
-    failures = await asyncio.shield(_relaunch_task())
+    return await asyncio.shield(_relaunch_task())
+
+
+async def _recover(voice_id):
+    failures = await _relaunched()
     if voice_id in failures:
         raise failures[voice_id]
 
@@ -780,9 +785,11 @@ def _remember_options(key, options):
 
 async def _restart_engine(cause, voice_id):
     try:
-        await _recover(voice_id)
+        failures = await _relaunched()
     except Exception as exc:
-        raise SynthesisError(_with_espeak_hint(str(exc))) from cause
+        raise EngineRestartError(_with_espeak_hint(str(exc))) from cause
+    if voice_id in failures:
+        raise SynthesisError(_with_espeak_hint(str(failures[voice_id]))) from cause
 
 
 @aio.asyncio_coroutine_to_concurrent_future

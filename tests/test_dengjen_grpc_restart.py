@@ -10,7 +10,11 @@ from concurrent.futures import Future
 
 import pytest
 from dengjen_neural_voices.adapters import dengjen_grpc
-from dengjen_neural_voices.ports.tts_backend import SynthesisError, VoiceLoadError
+from dengjen_neural_voices.ports.tts_backend import (
+    EngineRestartError,
+    SynthesisError,
+    VoiceLoadError,
+)
 
 backend = dengjen_grpc.DengjenGrpcBackend()
 
@@ -217,6 +221,38 @@ def test_a_relaunch_failure_surfaces_as_synthesis_error(monkeypatch):
     _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
     with pytest.raises(SynthesisError, match="Failed to start"):
         _synthesize()
+
+
+def test_a_relaunch_failure_is_an_engine_restart_error(monkeypatch):
+    async def failing():
+        raise RuntimeError("Failed to start the Dengjen GRPC server")
+
+    monkeypatch.setattr(dengjen_grpc, "_ensure_engine", failing)
+    _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
+    with pytest.raises(EngineRestartError):
+        _synthesize()
+
+
+def test_a_voice_that_fails_to_replay_on_a_live_engine_is_not_an_engine_restart_error(
+    monkeypatch, relaunch
+):
+    service, _ = relaunch
+    service.returned_key = "other"
+    dengjen_grpc._remember_voice("v", "/a")
+    _speak_script(monkeypatch, RuntimeError("UNAVAILABLE"))
+    with pytest.raises(SynthesisError, match="came back as other") as raised:
+        _synthesize()
+    assert not isinstance(raised.value, EngineRestartError)
+
+
+def test_an_ordinary_synthesis_failure_is_not_an_engine_restart_error(
+    monkeypatch, relaunch
+):
+    monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", _Process(exited=False))
+    _speak_script(monkeypatch, RuntimeError("bad text"))
+    with pytest.raises(SynthesisError) as raised:
+        _synthesize()
+    assert not isinstance(raised.value, EngineRestartError)
 
 
 def test_an_unreadable_process_state_counts_as_running(monkeypatch):

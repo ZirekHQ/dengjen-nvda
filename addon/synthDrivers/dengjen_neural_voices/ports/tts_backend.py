@@ -54,6 +54,10 @@ class SynthesisError(BackendError):
     """Audio generation failed for a given utterance."""
 
 
+class EngineRestartError(SynthesisError):
+    """The engine exited mid-session and could not be restarted."""
+
+
 class TTSBackend(Protocol):
     """A TTS engine, addressed independently of transport or process shape.
 
