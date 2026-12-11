@@ -120,6 +120,64 @@ def test_spatial_audio_stereo_panning():
     assert max(map(abs, r_left)) == 0
 
 
+def _samples(pcm):
+    return array.array("h", pcm)
+
+
+def test_volume_scales_every_sample():
+    out = AudioStreamProcessor(volume=50).process_chunk(_make_sine_pcm(amp=10000))
+
+    assert set(_samples(out)) == {5000, -5000}
+
+
+def test_volume_below_full_never_clips_a_loud_sample():
+    loud = array.array("h", [32767, -32768, 32767, -32768]).tobytes()
+
+    out = AudioStreamProcessor(volume=99).process_chunk(loud)
+
+    assert list(_samples(out)) == [32439, -32440, 32439, -32440]
+
+
+def test_full_volume_leaves_a_loud_sample_untouched():
+    loud = array.array("h", [32767, -32768]).tobytes()
+
+    assert AudioStreamProcessor(volume=100).process_chunk(loud) == loud
+
+
+def test_volume_zero_is_silence():
+    out = AudioStreamProcessor(volume=0).process_chunk(_make_sine_pcm())
+
+    assert set(_samples(out)) == {0}
+
+
+def test_full_volume_and_no_volume_leave_the_audio_unchanged():
+    pcm = _make_sine_pcm()
+
+    assert AudioStreamProcessor(volume=100).process_chunk(pcm) == pcm
+    assert AudioStreamProcessor(volume=None).process_chunk(pcm) == pcm
+
+
+def test_volume_is_applied_after_normalisation():
+    quiet = _make_sine_pcm(num_samples=400, amp=500)
+    normalised = _samples(AudioStreamProcessor(normalize=True).process_chunk(quiet))
+
+    out = _samples(AudioStreamProcessor(normalize=True, volume=50).process_chunk(quiet))
+
+    assert max(map(abs, normalised)) > 500 * 2
+    assert list(out) == [int(s * 0.5) for s in normalised]
+
+
+def test_volume_scales_both_stereo_channels():
+    out = AudioStreamProcessor(spatial_audio=True, pan=0.0, volume=50).process_chunk(
+        _make_sine_pcm(amp=10000)
+    )
+    full = AudioStreamProcessor(spatial_audio=True, pan=0.0).process_chunk(
+        _make_sine_pcm(amp=10000)
+    )
+
+    assert list(_samples(out)) == [int(s * 0.5) for s in _samples(full)]
+
+
 def test_flush_resets_remainder():
     proc = AudioStreamProcessor()
     proc.process_chunk(b"\x01")  # sub-sample stored in remainder

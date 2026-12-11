@@ -357,7 +357,7 @@ class SpeechOptions:
 
     def speak_text(self, text: str) -> AsyncIterator[bytes]:
         return self.voice.synthesize(
-            text, self.rate, self.volume, self.pitch, self.sentence_silence_ms
+            text, self.rate, None, self.pitch, self.sentence_silence_ms
         )
 
 

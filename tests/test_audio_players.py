@@ -22,7 +22,7 @@ def created(monkeypatch):
     return players
 
 
-def _cache(volume=50, spatial=False):
+def _cache(spatial=False):
     state = {"spatial": spatial, "disabled": 0}
 
     def disable():
@@ -30,7 +30,6 @@ def _cache(volume=50, spatial=False):
         state["disabled"] += 1
 
     cache = audio_players.PlayerCache(
-        volume=lambda: volume,
         spatial_audio=lambda: state["spatial"],
         disable_spatial_audio=disable,
     )
@@ -38,8 +37,10 @@ def _cache(volume=50, spatial=False):
 
 
 class TestPlayerCache:
-    def test_one_player_is_opened_per_sample_rate_at_the_current_volume(self, created):
-        cache, _ = _cache(volume=80)
+    def test_one_player_is_opened_per_sample_rate_and_left_at_full_volume(
+        self, created
+    ):
+        cache, _ = _cache()
 
         first = cache.get(22050)
 
@@ -49,7 +50,7 @@ class TestPlayerCache:
             (22050, 1),
             (16000, 1),
         ]
-        first.setVolume.assert_called_once_with(all=0.8)
+        first.setVolume.assert_not_called()
 
     def test_spatial_audio_opens_a_stereo_player(self, created):
         cache, _ = _cache(spatial=True)
@@ -98,17 +99,8 @@ class TestPlayerCache:
         assert cache.players == {22050: mono, (22050, 2): stereo}
         assert (mono.channels, stereo.channels) == (1, 2)
 
-    def test_a_volume_change_reaches_every_player(self, created):
-        cache, _ = _cache()
-        cache.get(16000)
-        cache.get(22050)
-
-        cache.set_volume(25)
-
-        assert [p.setVolume.call_args.kwargs for p in created] == [
-            {"all": 0.25},
-            {"all": 0.25},
-        ]
+    def test_the_cache_has_no_volume_of_its_own(self):
+        assert not hasattr(audio_players.PlayerCache, "set_volume")
 
     def test_close_all_closes_every_player_and_forgets_them(self, created):
         cache, _ = _cache()

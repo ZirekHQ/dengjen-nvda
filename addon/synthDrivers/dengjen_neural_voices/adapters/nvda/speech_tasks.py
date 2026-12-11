@@ -122,7 +122,13 @@ class SpeechTask:
         await run_in_executor(self.player.sync)
 
     def _create_processor(self):
-        if not (self.night_mode or self.normalize or self.spatial_audio):
+        volume = self.task.speech_options.volume
+        if not (
+            self.night_mode
+            or self.normalize
+            or self.spatial_audio
+            or volume not in (None, 100)
+        ):
             return None
         pan = self.pan if self.spatial_audio else 0.0
         return AudioStreamProcessor(
@@ -130,6 +136,7 @@ class SpeechTask:
             night_mode=self.night_mode,
             spatial_audio=self.spatial_audio,
             pan=pan,
+            volume=volume,
         )
 
     async def _synthesize_and_stream(self, processor):

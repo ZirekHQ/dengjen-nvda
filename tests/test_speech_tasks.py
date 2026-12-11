@@ -115,6 +115,28 @@ class TestAwaitUncancellable:
         assert asyncio.run(main()) == (False, False, "restored")
 
 
+class TestVolumeProcessor:
+    @staticmethod
+    def _task(volume, **effects):
+        speech = SimpleNamespace(speech_options=SimpleNamespace(volume=volume))
+        return tasks_module.SpeechTask(speech, _Player("mono", []), **effects)
+
+    def test_a_volume_below_full_needs_a_processor_even_with_no_effects(self):
+        processor = self._task(50)._create_processor()
+
+        assert processor.process_chunk(b"\x10\x27") == b"\x88\x13"
+
+    @pytest.mark.parametrize("volume", [100, None])
+    def test_full_volume_with_no_effects_needs_no_processor(self, volume):
+        assert self._task(volume)._create_processor() is None
+
+    @pytest.mark.parametrize("effect", ["night_mode", "normalize", "spatial_audio"])
+    def test_the_task_volume_reaches_the_processor_with_effects(self, effect):
+        processor = self._task(40, **{effect: True})._create_processor()
+
+        assert processor.volume == 40
+
+
 class TestSpeechTaskEdges:
     def test_the_processor_tail_is_fed_and_kept(self, inline):
         calls = []

@@ -38,6 +38,10 @@ def _next_gain(gain: float | None, samples: array.array) -> float:
     return _KEPT_GAIN_WEIGHT * gain + _TARGET_GAIN_WEIGHT * target
 
 
+def _attenuated(samples: array.array, gain: float) -> array.array:
+    return array.array("h", (int(s * gain) for s in samples))
+
+
 def _amplified(samples: array.array, gain: float) -> array.array:
     return array.array(
         "h",
@@ -70,7 +74,7 @@ def _panned(samples: array.array, gains: tuple[float, float]) -> array.array:
 class AudioStreamProcessor:
     """Applies the enabled effects to a stream of chunks, keeping state between them.
 
-    Output is interleaved stereo with spatial_audio, otherwise mono.
+    `volume` is a percentage applied last, after every other effect. Output is interleaved stereo with spatial_audio, otherwise mono.
     """
 
     def __init__(
@@ -79,7 +83,9 @@ class AudioStreamProcessor:
         night_mode: bool = False,
         spatial_audio: bool = False,
         pan: float = 0.0,
+        volume: float | None = None,
     ):
+        self.volume = 100 if volume is None else volume
         self.normalize = normalize
         self.night_mode = night_mode
         self.spatial_audio = spatial_audio
@@ -105,6 +111,8 @@ class AudioStreamProcessor:
             samples, self._night_mode_prev = _softened(samples, self._night_mode_prev)
         if self.spatial_audio:
             samples = _panned(samples, self._stereo_gains)
+        if self.volume != 100:
+            samples = _attenuated(samples, min(self.volume, 100) / 100)
         return samples.tobytes()
 
     def flush(self) -> bytes:

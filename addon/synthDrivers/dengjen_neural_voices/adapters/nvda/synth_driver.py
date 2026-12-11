@@ -141,7 +141,6 @@ class SynthDriver(NvdaSynthDriver):
             ),
         )
         self._player_cache = PlayerCache(
-            volume=lambda: self.tts.volume,
             spatial_audio=self._get_spatial_audio,
             disable_spatial_audio=self._disable_spatial_audio,
         )
@@ -354,7 +353,6 @@ class SynthDriver(NvdaSynthDriver):
 
     def _set_volume(self, value):
         self.tts.volume = value
-        self._player_cache.set_volume(value)
 
     def _get_pitch(self):
         return self.tts.pitch

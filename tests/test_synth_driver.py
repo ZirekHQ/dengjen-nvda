@@ -597,7 +597,9 @@ class TestPlayerCreation:
         driver.spatial_audio = False
         assert driver._player_cache.get(22050) is mono
 
-    def test_a_volume_change_reaches_every_cached_player(self, driver, monkeypatch):
+    def test_a_volume_change_leaves_every_cached_player_at_full_volume(
+        self, driver, monkeypatch
+    ):
         created = []
 
         def create(_sample_rate, channels=1):
@@ -611,7 +613,7 @@ class TestPlayerCreation:
         driver.volume = 30
 
         for player in created:
-            assert player.setVolume.call_args == call(all=0.3)
+            player.setVolume.assert_not_called()
 
 
 class TestLifecycle:
@@ -967,21 +969,21 @@ class TestSettings:
         driver.rate = 100
         assert driver.rate == 100
 
-    def test_volume_updates_the_player_gain(self, driver):
+    def test_volume_round_trips_without_touching_the_player_gain(self, driver):
         _first_player(driver)
         driver._sequencer.player.setVolume = MagicMock()
         driver.volume = 42
         assert driver.volume == 42
-        driver._sequencer.player.setVolume.assert_called_once_with(all=0.42)
+        driver._sequencer.player.setVolume.assert_not_called()
 
-    def test_a_player_created_after_a_volume_change_gets_that_volume(
+    def test_a_player_created_after_a_volume_change_stays_at_full_volume(
         self, driver, monkeypatch
     ):
         driver.volume = 42
         created = MagicMock()
         monkeypatch.setattr(audio_players, "create_wave_player", lambda _rate: created)
         driver._player_cache.get(12345)
-        created.setVolume.assert_called_once_with(all=0.42)
+        created.setVolume.assert_not_called()
 
     def test_pitch_round_trips(self, driver):
         driver.pitch = 60

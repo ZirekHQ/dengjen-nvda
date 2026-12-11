@@ -29,13 +29,12 @@ def create_wave_player(sample_rate, channels=1):
 class PlayerCache:
     """Keeps one wave player per sample rate and channel count.
 
-    `volume` returns the volume from 0 to 100 that a new player starts at.
+    Players always play at full volume. The speech task scales the audio.
     `spatial_audio` says whether new players are stereo. When stereo playback
     fails, `disable_spatial_audio` is called and a mono player is used instead.
     """
 
-    def __init__(self, volume, spatial_audio, disable_spatial_audio):
-        self._volume = volume
+    def __init__(self, spatial_audio, disable_spatial_audio):
         self._spatial_audio = spatial_audio
         self._disable_spatial_audio = disable_spatial_audio
         self.players = {}
@@ -45,7 +44,6 @@ class PlayerCache:
         key = sample_rate if channels == 1 else (sample_rate, channels)
         if key not in self.players:
             player, key = self._open(sample_rate, channels)
-            player.setVolume(all=self._volume() / 100)
             self.players[key] = player
         return self.players[key]
 
@@ -63,10 +61,6 @@ class PlayerCache:
             self._disable_spatial_audio()
             existing = self.players.get(sample_rate)
             return existing or create_wave_player(sample_rate), sample_rate
-
-    def set_volume(self, value):
-        for player in self.players.values():
-            player.setVolume(all=value / 100)
 
     def close_all(self):
         for player in self.players.values():
