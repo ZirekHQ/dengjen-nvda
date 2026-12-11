@@ -708,8 +708,9 @@ class TestDengjenVoiceBeginLoad:
         backend.release.set()
         backend.raise_on_load_voice(VoiceLoadError("corrupt"))
         voice = _unloaded_voice(backend, tmp_path)
+        load = voice.begin_load()
         with pytest.raises(VoiceLoadError):
-            voice.begin_load().result(timeout=5)
+            load.result(timeout=5)
 
         assert "config_path" not in vars(voice)
 

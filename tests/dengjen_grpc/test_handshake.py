@@ -84,8 +84,9 @@ def test_rule044_first_listening_line_wins(vm, world):
 
 def test_rule044_partial_line_without_newline_is_ignored_until_timeout(vm, world):
     path = log_file(world, b"DENGJEN_GRPC_LISTENING port=501")
+    process = alive()
     with pytest.raises(TimeoutError) as caught:
-        vm._wait_for_listening_port(alive(), path, timeout=0.2, poll_interval=0.01)
+        vm._wait_for_listening_port(process, path, timeout=0.2, poll_interval=0.01)
     assert (
         str(caught.value)
         == "dengjen-tts-grpc.exe did not report its listening port within 0.2s"
@@ -122,8 +123,9 @@ def test_rule044_complete_line_wins_over_an_exited_process(vm, world):
 
 def test_rule044_early_exit_raises_runtime_error_with_exit_code(vm, world):
     path = log_file(world, b"")
+    process = exited(3)
     with pytest.raises(RuntimeError) as caught:
-        vm._wait_for_listening_port(exited(3), path, timeout=1, poll_interval=0.01)
+        vm._wait_for_listening_port(process, path, timeout=1, poll_interval=0.01)
     assert str(caught.value) == (
         "dengjen-tts-grpc.exe exited before reporting its listening port (exit code: 3)"
     )
@@ -131,10 +133,9 @@ def test_rule044_early_exit_raises_runtime_error_with_exit_code(vm, world):
 
 def test_rule044_early_exit_with_illegal_instruction_adds_cpu_hint(vm, world):
     path = log_file(world, b"")
+    process = exited(0xC000001D)
     with pytest.raises(RuntimeError) as caught:
-        vm._wait_for_listening_port(
-            exited(0xC000001D), path, timeout=1, poll_interval=0.01
-        )
+        vm._wait_for_listening_port(process, path, timeout=1, poll_interval=0.01)
     assert str(caught.value) == (
         "dengjen-tts-grpc.exe exited before reporting its listening port (exit code: "
         "3221225501; the CPU lacks an instruction set the engine requires "
@@ -144,10 +145,11 @@ def test_rule044_early_exit_with_illegal_instruction_adds_cpu_hint(vm, world):
 
 def test_rule044_missing_log_file_is_treated_as_empty(vm, world):
     missing = str(world.tmp / "nope.log")
+    dead, running = exited(1), alive()
     with pytest.raises(RuntimeError):
-        vm._wait_for_listening_port(exited(1), missing, timeout=1, poll_interval=0.01)
+        vm._wait_for_listening_port(dead, missing, timeout=1, poll_interval=0.01)
     with pytest.raises(TimeoutError):
-        vm._wait_for_listening_port(alive(), missing, timeout=0.1, poll_interval=0.01)
+        vm._wait_for_listening_port(running, missing, timeout=0.1, poll_interval=0.01)
 
 
 def test_rule044_timeouts_and_poll_interval_are_pinned(vm):
@@ -169,8 +171,9 @@ def test_rule044_timeouts_and_poll_interval_are_pinned(vm):
 def test_rule044_default_timeout_comes_from_the_constant(vm, world, monkeypatch):
     monkeypatch.setattr(vm, "PORT_HANDSHAKE_TIMEOUT", 0.1)
     path = log_file(world, b"")
+    process = alive()
     with pytest.raises(TimeoutError, match="within 0.1s"):
-        vm._wait_for_listening_port(alive(), path, poll_interval=0.01)
+        vm._wait_for_listening_port(process, path, poll_interval=0.01)
 
 
 # ---- start_grpc_server failure paths
