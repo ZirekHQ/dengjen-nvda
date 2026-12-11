@@ -311,3 +311,42 @@ def test_rule049_a_helper_that_dies_again_after_its_restart_fails_the_utterance(
     with pytest.raises(SynthesisError):
         _speak_once(own_backend, voice_id)
     assert len(relaunches) == 1
+
+
+_LONG_TEXT = " ".join(["This sentence keeps the engine busy for a while."] * 40)
+
+
+def _speak_killing_the_helper_after_the_first_chunk(backend, loaded):
+    @aio.asyncio_coroutine_to_concurrent_future
+    async def _collect():
+        chunks = []
+        stream = backend.synthesize(
+            loaded.backend_voice_id,
+            _LONG_TEXT,
+            None,
+            None,
+            None,
+            None,
+            loaded.supports_streaming_output,
+        )
+        async for chunk in stream:
+            if not chunks:
+                _kill_helper()
+            chunks.append(chunk)
+        return chunks
+
+    return _collect().result(timeout=CALL_TIMEOUT * 3)
+
+
+def test_rule049_a_helper_killed_during_audio_fails_that_utterance_without_a_restart(
+    own_backend, downloaded_voice, monkeypatch
+):
+    loaded = own_backend.load_voice(downloaded_voice)
+    relaunches = _count_relaunches(monkeypatch)
+
+    with pytest.raises(SynthesisError):
+        _speak_killing_the_helper_after_the_first_chunk(own_backend, loaded)
+    assert relaunches == []
+
+    assert _speak_once(own_backend, loaded.backend_voice_id)
+    assert len(relaunches) == 1
