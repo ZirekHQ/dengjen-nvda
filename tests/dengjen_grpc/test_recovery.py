@@ -1,4 +1,4 @@
-"""Helper recovery around option reads, failed replays and shutdown (#402, #410)."""
+"""Helper recovery around option reads, failed replays and shutdown."""
 
 import asyncio
 import types
@@ -65,7 +65,7 @@ def load_voices(backend, world, keys):
         backend.load_voice(path)
 
 
-# ---- #402: option reads before synthesis share the restart
+# ---- option reads before synthesis share the restart
 
 
 def test_option_read_on_an_exited_helper_restarts_it_and_replays_the_voice(
@@ -128,7 +128,7 @@ def test_option_read_returns_the_mapped_options_after_a_restart(ready, world):
     assert ready.get_synth_options("fake-voice") == SynthOptions(None, 1.0, 0.5, 0.25)
 
 
-# ---- #410: a voice whose replay fails or times out stays loadable
+# ---- a voice whose replay fails or times out stays loadable
 
 
 def test_a_voice_whose_replay_failed_is_loaded_again_before_the_next_utterance(
@@ -236,7 +236,7 @@ def test_two_uses_of_an_unloaded_voice_share_one_reload(ready, world):
     assert names(world).count("LoadVoice") == 1
 
 
-# ---- #410: failures in one helper generation share one relaunch
+# ---- failures in one helper generation share one relaunch
 
 
 def test_a_late_failure_from_the_old_helper_reuses_the_finished_relaunch(ready, world):
@@ -265,7 +265,7 @@ def test_a_late_failure_from_the_old_helper_reuses_the_finished_relaunch(ready, 
     assert len(world.popen.instances) == 2
 
 
-# ---- #410: shutdown during a spawn
+# ---- shutdown during a spawn
 
 
 def test_shutdown_while_the_helper_spawns_stops_it_and_saves_nothing(

@@ -87,7 +87,8 @@ class _RememberedVoice:
 class _EngineState:
     """Sole owner of the helper process and its channel (RULE-043, 046, 050).
 
-    ``generation`` counts the helpers this add-on has launched. ``shutdowns``
+    ``generation`` counts the helpers this add-on has published, each once its
+    port is known. ``shutdowns``
     counts shutdowns; a launch publishes its helper only if none happened since
     it began. ``lock`` makes shutdown and publishing mutually exclusive.
     """
@@ -812,7 +813,7 @@ async def _relaunch():
 
 
 def _relaunch_task(generation):
-    """The relaunch to join, or None when a helper newer than ``generation`` serves."""
+    """The running relaunch if one is live, else None when ``generation`` is stale."""
     loop = asyncio.get_running_loop()
     task = _STATE.relaunch
     if task is not None and not task.done() and task.get_loop() is loop:
@@ -836,14 +837,12 @@ def _cancel_relaunch():
 async def _relaunched(generation):
     """Join the running relaunch, or start one, and return the replay failures by voice.
 
-    A second relaunch for the same generation would reap the first one's helper.
-    The shield keeps one cancelled caller from cancelling the relaunch the others
-    share, which would leave voices unloaded on the new helper. Returns no failures
-    when a helper newer than ``generation`` already serves.
+    Returns no failures when ``generation`` is stale and no relaunch is running.
     """
     if _STATE.closing:
         raise RuntimeError("the add-on is shutting down")
     task = _relaunch_task(generation)
+    # The shield keeps one cancelled caller from cancelling the relaunch the others share.
     return {} if task is None else await asyncio.shield(task)
 
 
