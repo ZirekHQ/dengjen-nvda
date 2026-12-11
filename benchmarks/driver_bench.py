@@ -232,13 +232,21 @@ def _speech_task_class(target):
     return target.module("adapters.nvda.speech_tasks").SpeechTask
 
 
+def _phrase_cache(target):
+    driver = target.driver()
+    if hasattr(driver, "phrase_cache"):
+        return driver.phrase_cache
+    return target.module("domain.phrase_cache").phrase_cache
+
+
 def _make_speak(target, task, spatial):
-    driver, aio = target.driver(), target.module("aio")
+    aio = target.module("aio")
     speech_task = _speech_task_class(target)
+    phrase_cache = _phrase_cache(target)
 
     @aio.asyncio_coroutine_to_concurrent_future
     async def speak():
-        driver.phrase_cache.clear()
+        phrase_cache.clear()
         player = _TimedPlayer()
         speech = speech_task(
             task, player, normalize=True, night_mode=True, spatial_audio=spatial

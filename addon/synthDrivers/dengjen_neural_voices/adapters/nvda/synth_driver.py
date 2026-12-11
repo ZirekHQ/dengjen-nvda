@@ -1,3 +1,4 @@
+import functools
 import typing
 from contextlib import suppress
 
@@ -29,18 +30,16 @@ from synthDriverHandler import (
 )
 
 from ... import aio
-from ...domain.phrase_cache import phrase_cache
 from ...domain.tts_system import DengjenTextToSpeechSystem, SpeechOptions
 from ...helpers import update_displaied_params_on_voice_change
 from ...ports.tts_backend import BackendUnavailableError
 from .audio_players import PlayerCache, focus_pan
+from .audio_settings import AudioSettings
 from .rate_scale import RateScale
-from .speech_sequencer import SequencerHooks, SpeechSequencer, TaskEffects
+from .speech_sequencer import SequencerHooks, SpeechSequencer
 from .voice_switch import SwitchHooks, VoiceSwitch, valid_voices
 
 addonHandler.initTranslation()
-
-_MAX_SENTENCE_PAUSE_MS = 500
 
 
 def _bootstrap_backend():  # pragma: no cover
@@ -126,7 +125,6 @@ class SynthDriver(NvdaSynthDriver):
 
     def __init__(self):
         """Initialize driver state, backend connection, and installed voices."""
-        self._sentence_pause = 0
         self._rate_scale = RateScale(
             lambda: self.tts, lambda: self.voice, self._percentToParam
         )
@@ -270,14 +268,7 @@ class SynthDriver(NvdaSynthDriver):
             findAndSetNextSynth(self.name)
 
     def _task_effects(self):
-        spatial = self._get_spatial_audio()
-        return TaskEffects(
-            normalize=self._get_normalize_audio(),
-            spatial_audio=spatial,
-            night_mode=self._get_night_mode(),
-            structural_reading=self._get_structural_reading(),
-            pan=focus_pan() if spatial else 0.0,
-        )
+        return self._audio_settings.task_effects(focus_pan)
 
     @property
     def _current_speaker(self):
@@ -299,55 +290,51 @@ class SynthDriver(NvdaSynthDriver):
         else:
             synthDoneSpeaking.notify(synth=self)
 
+    @functools.cached_property
+    def _audio_settings(self):
+        return AudioSettings()
+
     def _get_night_mode(self):
-        return getattr(self, "_night_mode_enabled", False)
+        return self._audio_settings.night_mode
 
     def _set_night_mode(self, value):
-        self._night_mode_enabled = bool(value)
-        phrase_cache.clear()
+        self._audio_settings.set_night_mode(value)
 
     def _get_normalize_audio(self):
-        return getattr(self, "_normalize_audio_enabled", False)
+        return self._audio_settings.normalize_audio
 
     def _set_normalize_audio(self, value):
-        self._normalize_audio_enabled = bool(value)
-        phrase_cache.clear()
+        self._audio_settings.set_normalize_audio(value)
 
     def _get_spatial_audio(self):
-        return getattr(self, "_spatial_audio_enabled", False)
+        return self._audio_settings.spatial_audio
 
     def _set_spatial_audio(self, value):
-        self._spatial_audio_enabled = bool(value)
-        phrase_cache.clear()
+        self._audio_settings.set_spatial_audio(value)
 
     def _disable_spatial_audio(self):
-        self._spatial_audio_enabled = False
+        self._audio_settings.disable_spatial_audio()
 
     def _get_structural_reading(self):
-        return getattr(self, "_structural_reading_enabled", False)
+        return self._audio_settings.structural_reading
 
     def _set_structural_reading(self, value):
-        self._structural_reading_enabled = bool(value)
+        self._audio_settings.set_structural_reading(value)
 
     def _get_sentence_pause(self):
         """Return the current sentence pause slider value (0-100)."""
-        return self._sentence_pause
+        return self._audio_settings.sentence_pause
 
     def _set_sentence_pause(self, value):
         """Clamp and apply the sentence pause slider value (0-100)."""
-        self._sentence_pause = max(0, min(100, int(value)))
-        self._apply_sentence_pause()
-        phrase_cache.clear()
+        self._audio_settings.set_sentence_pause(value, self._apply_sentence_pause)
 
     def _apply_sentence_pause(self):
         """Map the 0-100 slider to milliseconds on speech_options."""
         if self.tts is None:
             return
-        pause = self._sentence_pause
         self.tts.speech_options.sentence_silence_ms = (
-            int(self._percentToParam(pause, 0, _MAX_SENTENCE_PAUSE_MS))
-            if pause > 0
-            else None
+            self._audio_settings.sentence_silence_ms(self._percentToParam)
         )
 
     def _get_rateBoost(self):

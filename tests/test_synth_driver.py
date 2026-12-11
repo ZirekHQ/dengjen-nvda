@@ -29,6 +29,7 @@ from dengjen_neural_voices.adapters.nvda import (
     speech_tasks,
 )
 from dengjen_neural_voices.const import FALLBACK_SPEAKER_NAME
+from dengjen_neural_voices.domain import phrase_cache as phrase_cache_module
 from dengjen_neural_voices.domain import tts_system
 from dengjen_neural_voices.ports.tts_backend import (
     LoadedVoice,
@@ -298,7 +299,7 @@ class TestSpeechTask:
             sentence_silence_ms=None,
         )
         task = SimpleNamespace(text="hi", speech_options=options, generate_audio=_audio)
-        driver_module.phrase_cache.clear()
+        phrase_cache_module.phrase_cache.clear()
 
         asyncio.run(SpeechTask(task, _Player())())
 
@@ -578,7 +579,7 @@ class TestPlayerCreation:
         driver.spatial_audio = True
         stereo_failing(OSError("bad format"))
         clear = MagicMock()
-        monkeypatch.setattr(driver_module.phrase_cache, "clear", clear)
+        monkeypatch.setattr(phrase_cache_module.phrase_cache, "clear", clear)
 
         driver._player_cache.get(22050)
 
@@ -897,6 +898,61 @@ class TestSettings:
         assert switched_on == [field]
         assert (effects.spatial_audio, effects.pan) == (False, 0.0)
 
+    def test_every_audio_setting_starts_off(self, driver):
+        assert (
+            driver.night_mode,
+            driver.normalize_audio,
+            driver.spatial_audio,
+            driver.structural_reading,
+            driver.sentence_pause,
+        ) == (False, False, False, False, 0)
+
+    @pytest.mark.parametrize(
+        "setting", ["night_mode", "normalize_audio", "spatial_audio"]
+    )
+    def test_a_rendering_setting_change_clears_the_cached_phrases(
+        self, driver, monkeypatch, setting
+    ):
+        clear = MagicMock()
+        monkeypatch.setattr(phrase_cache_module.phrase_cache, "clear", clear)
+
+        setattr(driver, setting, True)
+
+        clear.assert_called_once_with()
+
+    def test_a_structural_reading_change_keeps_the_cached_phrases(
+        self, driver, monkeypatch
+    ):
+        clear = MagicMock()
+        monkeypatch.setattr(phrase_cache_module.phrase_cache, "clear", clear)
+
+        driver.structural_reading = True
+
+        clear.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "setting",
+        ["night_mode", "normalize_audio", "spatial_audio", "structural_reading"],
+    )
+    def test_a_switch_stores_a_true_or_false_value(self, driver, setting):
+        setattr(driver, setting, 1)
+        assert getattr(driver, setting) is True
+
+        setattr(driver, setting, "")
+        assert getattr(driver, setting) is False
+
+    @pytest.mark.parametrize(
+        ("value", "stored", "silence_ms"),
+        [(150, 100, 500), (-5, 0, None), ("30", 30, 150), (12.9, 12, 60)],
+    )
+    def test_the_sentence_pause_is_clamped_to_a_whole_percent(
+        self, driver, value, stored, silence_ms
+    ):
+        driver.sentence_pause = value
+
+        assert driver.sentence_pause == stored
+        assert driver.tts.speech_options.sentence_silence_ms == silence_ms
+
     def test_spatial_audio_takes_the_focus_pan(self, driver, monkeypatch):
         monkeypatch.setattr(driver_module, "focus_pan", lambda: 0.3)
         driver._set_spatial_audio(True)
@@ -1077,7 +1133,7 @@ class TestConstructionWithAKokoroVoicePresent:
 class TestSpeechTaskExecution:
     @pytest.fixture(autouse=True)
     def clean_cache(self, monkeypatch):
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         phrase_cache.clear()
 
         async def _fake_run_in_executor(func, *args, **kwargs):
@@ -1119,7 +1175,7 @@ class TestSpeechTaskExecution:
         return mock_task
 
     def test_plain_stream_plays_chunks_and_caches(self):
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         mock_task = self._make_mock_task()
         mock_player = MagicMock()
 
@@ -1136,7 +1192,7 @@ class TestSpeechTaskExecution:
         assert len(cached) == 2
 
     def test_cache_hit_plays_cached_chunks_directly(self):
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         mock_task = self._make_mock_task()
         mock_player = MagicMock()
 
@@ -1160,7 +1216,7 @@ class TestSpeechTaskExecution:
         assert mock_player.sync.call_count == 1
 
     def test_audio_processing_options_applied(self):
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         mock_task = self._make_mock_task()
         mock_player = MagicMock()
 
@@ -1240,7 +1296,7 @@ class TestSpeechTaskExecution:
 
         assert debug_mock.called
         assert mock_player.feed.called
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         assert (
             phrase_cache.get(
                 "hello world", "en_US-test-voice", 50, 100, 50, speaker="new_speaker"
@@ -1891,12 +1947,26 @@ class TestSentencePause:
         assert driver.tts.speech_options.sentence_silence_ms is None
 
     def test_changing_sentence_pause_clears_phrase_cache(self, driver):
-        phrase_cache = driver_module.phrase_cache
+        phrase_cache = phrase_cache_module.phrase_cache
         phrase_cache.put("hello", VOICE_KEY, 50, 100, 50, False, False, [b"\x00\x01"])
         assert phrase_cache.get("hello", VOICE_KEY, 50, 100, 50) is not None
 
         driver.sentence_pause = 20
         assert phrase_cache.get("hello", VOICE_KEY, 50, 100, 50) is None
+
+    def test_the_cached_phrases_are_cleared_after_the_new_pause_applies(
+        self, driver, monkeypatch
+    ):
+        seen = []
+        monkeypatch.setattr(
+            phrase_cache_module.phrase_cache,
+            "clear",
+            lambda: seen.append(driver.tts.speech_options.sentence_silence_ms),
+        )
+
+        driver.sentence_pause = 40
+
+        assert seen == [200]
 
     @pytest.mark.parametrize(
         ("configured_ms", "expected_ms"),
@@ -1973,7 +2043,7 @@ class TestSentencePause:
             return func(*args, **kwargs)
 
         monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
-        driver_module.phrase_cache.clear()
+        phrase_cache_module.phrase_cache.clear()
 
         is_say_all = False
         monkeypatch.setattr(sayAll.SayAllHandler, "isRunning", lambda: is_say_all)
@@ -2185,7 +2255,7 @@ class TestRateLengthScaleSplit:
         self, driver
     ):
         """Ensure inline RateCommands and unchanged effective length_scale preserve PhraseCache."""
-        cache = driver_module.phrase_cache
+        cache = phrase_cache_module.phrase_cache
         cache.put("ok", VOICE_KEY, 50, 100, 50, False, False, [b"\x01\x02"])
 
         driver.rate = 10
@@ -2220,7 +2290,7 @@ class TestRateLengthScaleSplit:
             return func(*args, **kwargs)
 
         monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
-        driver_module.phrase_cache.clear()
+        phrase_cache_module.phrase_cache.clear()
 
         class _RejectingScaleVoice:
             key = "en_US-reject-ls"
@@ -2270,7 +2340,7 @@ class TestRateLengthScaleSplit:
         player.feed.assert_not_called()
         assert voice.speaker == "default_spk"
         assert (
-            driver_module.phrase_cache.get(
+            phrase_cache_module.phrase_cache.get(
                 "should fail", voice.key, 28, 100, 50, speaker="alt_spk"
             )
             is None
@@ -2453,7 +2523,7 @@ class TestRateLengthScaleSplit:
             return func(*args, **kwargs)
 
         monkeypatch.setattr(speech_tasks, "run_in_executor", _run_inline)
-        driver_module.phrase_cache.clear()
+        phrase_cache_module.phrase_cache.clear()
 
         float32_067 = struct.unpack("f", struct.pack("f", 0.67))[0]
         assert float32_067 != 0.67
@@ -2490,7 +2560,7 @@ class TestRateLengthScaleSplit:
         asyncio.run(SpeechTask(provider, MagicMock(), length_scale=0.67)())
 
         assert writes == []
-        assert driver_module.phrase_cache.get(
+        assert phrase_cache_module.phrase_cache.get(
             "float32 test", voice.key, 20, 100, 50, speaker="base"
         ) == [b"\x11\x22"]
 

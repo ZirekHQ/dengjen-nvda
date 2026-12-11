@@ -51,6 +51,19 @@ def test_speech_task_comes_from_its_own_module_once_moved_out_of_the_driver():
     assert driver_bench._speech_task_class(new_tree) == "moved task"
 
 
+def test_phrase_cache_comes_from_a_driver_that_still_imports_it():
+    old_tree = _SplitTarget(types.SimpleNamespace(phrase_cache="driver cache"), {})
+
+    assert driver_bench._phrase_cache(old_tree) == "driver cache"
+
+
+def test_phrase_cache_comes_from_the_domain_once_the_driver_drops_it():
+    domain = types.SimpleNamespace(phrase_cache="domain cache")
+    new_tree = _SplitTarget(types.SimpleNamespace(), {"domain.phrase_cache": domain})
+
+    assert driver_bench._phrase_cache(new_tree) == "domain cache"
+
+
 def test_run_case_records_unavailable_when_setup_fails():
     def make(_target):
         raise ImportError("no phrase_cache")
