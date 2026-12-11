@@ -33,7 +33,6 @@ from ... import aio
 from ...domain.audio_processing import LoudnessMemory
 from ...domain.tts_system import DengjenTextToSpeechSystem, SpeechOptions
 from ...helpers import update_displaied_params_on_voice_change
-from ...ports.tts_backend import BackendUnavailableError
 from .audio_players import PlayerCache, focus_pan
 from .audio_settings import AudioSettings
 from .rate_scale import RateScale
@@ -41,6 +40,10 @@ from .speech_sequencer import SequencerHooks, SpeechSequencer
 from .voice_switch import SwitchHooks, VoiceSwitch, valid_voices
 
 addonHandler.initTranslation()
+
+
+class SynthUnavailableError(RuntimeError):
+    """The synthesizer cannot start. NVDA reports the load as failed and picks another."""
 
 
 def _bootstrap_backend():  # pragma: no cover
@@ -164,26 +167,27 @@ class SynthDriver(NvdaSynthDriver):
 
         self._scaled_voice = None
         self._terminated = False
+        backend = self._start_backend()
         try:
-            backend = _bootstrap_backend()
-        except BackendUnavailableError:
-            log.exception(
-                "Failed to initialize Dengjen services. Synthesizer will not be available.",
-                exc_info=True,
-            )
-            return
+            self._load_voices(backend)
+        except BaseException:
+            self._stop_backend(backend)
+            raise
+
+    @staticmethod
+    def _stop_backend(backend):
+        try:
+            backend.shutdown()
         except Exception:
-            log.exception(
-                "Unexpected error initializing Dengjen services. Synthesizer will not be available.",
-                exc_info=True,
-            )
-            return
+            log.exception("Could not stop the Dengjen engine after a failed load.")
+
+    def _load_voices(self, backend):
         voices = DengjenTextToSpeechSystem.load_all_voices_from_nvda_config_dir(backend)
         if not any(voices):
             log.error(
                 "No installed voices were found for Dengjen. Synthesizer will not be available."
             )
-            return
+            raise SynthUnavailableError("No installed voices were found")
         self.voices = voices
         try:
             voice_key = config.conf["speech"]["dengjen_neural_voices"]["voice"]
@@ -205,6 +209,17 @@ class SynthDriver(NvdaSynthDriver):
         self._watch_load(
             configured_voice, self._on_startup_voice_ready, self._on_startup_load_failed
         )
+
+    @staticmethod
+    def _start_backend():
+        try:
+            return _bootstrap_backend()
+        except Exception as error:
+            log.exception(
+                "Failed to initialize Dengjen services. Synthesizer will not be available.",
+                exc_info=True,
+            )
+            raise SynthUnavailableError("The speech engine did not start") from error
 
     def terminate(self):
         self._terminated = True

@@ -32,6 +32,7 @@ from dengjen_neural_voices.const import FALLBACK_SPEAKER_NAME
 from dengjen_neural_voices.domain import phrase_cache as phrase_cache_module
 from dengjen_neural_voices.domain import tts_system
 from dengjen_neural_voices.ports.tts_backend import (
+    BackendUnavailableError,
     LoadedVoice,
     SynthOptions,
     VoiceLoadError,
@@ -219,24 +220,75 @@ class TestConstruction:
         finally:
             d.terminate()
 
-    def test_backend_unavailable_leaves_the_driver_without_voices(
-        self, configured_voice, monkeypatch
+    @pytest.mark.parametrize(
+        "error", [BackendUnavailableError("no vcruntime"), OSError("spawn failed")]
+    )
+    def test_an_engine_that_cannot_start_fails_the_load(
+        self, configured_voice, monkeypatch, error
     ):
-        """A BackendUnavailableError from bootstrap must not raise out of
-        __init__ -- the driver stays constructed but non-functional, same as
-        today's broad except-Exception behavior, so NVDA can still report the
-        synth as failed rather than crash."""
-        from dengjen_neural_voices.ports.tts_backend import BackendUnavailableError
-
         def _boom():
-            raise BackendUnavailableError("no vcruntime")
+            raise error
 
         monkeypatch.setattr(driver_module, "_bootstrap_backend", _boom)
-        d = SynthDriver()
-        try:
-            assert d.tts is None
-        finally:
-            d.terminate()
+
+        with pytest.raises(driver_module.SynthUnavailableError) as raised:
+            SynthDriver()
+
+        assert raised.value.__cause__ is error
+
+    def test_no_installed_voices_fails_the_load_and_stops_the_engine(
+        self, fake_backend, monkeypatch
+    ):
+        monkeypatch.setattr(
+            driver_module.DengjenTextToSpeechSystem,
+            "load_all_voices_from_nvda_config_dir",
+            classmethod(lambda cls, backend: []),
+        )
+
+        with pytest.raises(driver_module.SynthUnavailableError):
+            SynthDriver()
+
+        assert fake_backend.shutdown_calls == 1
+
+    def test_a_failing_engine_shutdown_does_not_hide_the_failed_load(
+        self, fake_backend, monkeypatch
+    ):
+        def _fail():
+            raise BackendUnavailableError("terminate failed")
+
+        monkeypatch.setattr(fake_backend, "shutdown", _fail)
+        monkeypatch.setattr(
+            driver_module.DengjenTextToSpeechSystem,
+            "load_all_voices_from_nvda_config_dir",
+            classmethod(lambda cls, backend: []),
+        )
+
+        with pytest.raises(driver_module.SynthUnavailableError):
+            SynthDriver()
+
+    def test_a_failure_after_the_engine_started_stops_the_engine(
+        self, configured_voice, fake_backend, monkeypatch
+    ):
+        def _fail(*_args, **_kwargs):
+            raise ValueError("bad voice list")
+
+        monkeypatch.setattr(driver_module, "SpeechOptions", _fail)
+
+        with pytest.raises(ValueError, match="bad voice list"):
+            SynthDriver()
+
+        assert fake_backend.shutdown_calls == 1
+
+    def test_an_interrupt_while_starting_the_engine_is_not_wrapped(
+        self, configured_voice, monkeypatch
+    ):
+        def _interrupt():
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(driver_module, "_bootstrap_backend", _interrupt)
+
+        with pytest.raises(KeyboardInterrupt):
+            SynthDriver()
 
     def test_loads_saved_settings_without_crash(
         self, monkeypatch, configured_voice, fake_backend
@@ -624,24 +676,10 @@ class TestPlayerCreation:
 
 
 class TestLifecycle:
-    def test_speak_with_no_backend_does_not_raise(self, configured_voice, monkeypatch):
-        """__init__ leaves self.tts as None when the backend fails to start
-        (test_backend_unavailable_leaves_the_driver_without_voices above),
-        but check() always returns True, so NVDA can still select this
-        driver and call speak() on it -- it must not crash with an
-        AttributeError on self.tts.create_synthesis_context()."""
-        from dengjen_neural_voices.ports.tts_backend import BackendUnavailableError
+    def test_speak_after_the_engine_is_gone_does_not_raise(self, driver):
+        driver.tts = None
 
-        def _boom():
-            raise BackendUnavailableError("no vcruntime")
-
-        monkeypatch.setattr(driver_module, "_bootstrap_backend", _boom)
-        d = SynthDriver()
-        assert d.tts is None
-        try:
-            d.speak(["hello"])
-        finally:
-            d.terminate()
+        driver.speak(["hello"])
 
     def test_speech_on_a_ready_voice_runs_at_once_and_is_kept_for_cancel(
         self, driver, monkeypatch
