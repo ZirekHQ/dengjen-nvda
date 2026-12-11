@@ -2,14 +2,11 @@ import asyncio as _std_asyncio
 import math
 import typing
 from asyncio.exceptions import CancelledError as AsyncioCancelledError
-from collections import OrderedDict
 from contextlib import suppress
 from functools import partial
 
 import addonHandler
 import config
-import languageHandler
-import ui
 import wx
 from autoSettingsUtils.driverSetting import (
     BooleanDriverSetting,
@@ -31,7 +28,6 @@ from synthDriverHandler import (
     SynthDriver as NvdaSynthDriver,
 )
 from synthDriverHandler import (
-    VoiceInfo,
     findAndSetNextSynth,
     getSynth,
     synthDoneSpeaking,
@@ -39,7 +35,6 @@ from synthDriverHandler import (
 )
 
 from ... import aio
-from ..._config import DengjenConfig
 from ...aio import (
     CancelledError,
     asyncio,
@@ -53,13 +48,13 @@ from ...domain.phrase_cache import phrase_cache
 from ...domain.structural_reading import split_into_segments
 from ...domain.tts_system import (
     DengjenTextToSpeechSystem,
-    SpeakerNotFoundError,
     SpeechOptions,
     VoiceNotFoundError,
 )
 from ...helpers import update_displaied_params_on_voice_change
-from ...ports.tts_backend import BackendError, BackendUnavailableError
+from ...ports.tts_backend import BackendUnavailableError
 from .rate_scale import RateScale, voice_lock, voice_scale_state
+from .voice_switch import SwitchHooks, VoiceSwitch, valid_voices
 
 addonHandler.initTranslation()
 
@@ -501,6 +496,18 @@ class SynthDriver(NvdaSynthDriver):
         self._rate_scale = RateScale(
             lambda: self.tts, lambda: self.voice, self._percentToParam
         )
+        self._voice_switch = VoiceSwitch(
+            lambda: self.tts,
+            lambda: self.availableVoices,
+            SwitchHooks(
+                watch_load=self._watch_load,
+                on_voice_ready=self._on_voice_ready,
+                on_load_failed=self._on_load_failed,
+                refresh_gui=self._refresh_speech_gui,
+                reapply_scale=self._reapply_scale_settings,
+                forget_cached_choices=self._forget_cached_choices,
+            ),
+        )
         self.tts = None
         super().__init__()
 
@@ -510,9 +517,7 @@ class SynthDriver(NvdaSynthDriver):
         self._active_players = set()
         self._deferred_speech = None
         self._scaled_voice = None
-        self._switch_origin = None
         self._terminated = False
-        self._current_speaker = None
         try:
             backend = _bootstrap_backend()
         except BackendUnavailableError:
@@ -549,10 +554,8 @@ class SynthDriver(NvdaSynthDriver):
         # WavePlayers are created on first speech: opening one fails on a machine
         # with no audio device, and the synth must still load there.
         self.availableLanguages = {v.language for v in self.voices}
-        self._voice_map = {v.key: v for v in self.voices}
-        self._standard_voice_map = {v.standard_variant_key: v for v in self.voices}
-        self.availableVoices = self._get_valid_voices()
-        self.__voice = None
+        self._voice_switch.install(self.voices)
+        self.availableVoices = valid_voices(self.voices)
         self._watch_load(
             configured_voice, self._on_startup_voice_ready, self._on_startup_load_failed
         )
@@ -602,7 +605,7 @@ class SynthDriver(NvdaSynthDriver):
 
     def _ready_to_speak(self, voices):
         return (
-            self._switch_origin is None
+            not self._voice_switch.in_progress
             and self._scaled_voice is voices[0]
             and all(voice.is_loaded for voice in voices)
         )
@@ -799,21 +802,16 @@ class SynthDriver(NvdaSynthDriver):
             )
         ]
 
-    def _current_voice_key(self):
-        options = getattr(self.tts, "speech_options", None)
-        return getattr(getattr(options, "voice", None), "key", None)
-
     @property
     def _current_speaker(self):
-        key, speaker = getattr(self, "_speaker_cache", (None, None))
-        return speaker if key == self._current_voice_key() else None
+        return self._voice_switch.current_speaker
 
     @_current_speaker.setter
     def _current_speaker(self, speaker):
-        self._speaker_cache = (self._current_voice_key(), speaker)
+        self._voice_switch.current_speaker = speaker
 
     def _active_speaker(self, voice):
-        spk = getattr(self, "_current_speaker", None)
+        spk = self._current_speaker
         if spk is None:
             spk = getattr(voice, "default_speaker", None)
         if spk is None:
@@ -968,7 +966,7 @@ class SynthDriver(NvdaSynthDriver):
         self.tts.pitch = value
 
     def _get_voice(self):
-        return self._get_variant_independent_voice_id(self.tts.voice)
+        return self._voice_switch.current_voice_id()
 
     def _reapply_scale_settings(self):
         """Reapply rate split and model scale sliders after a voice finishes loading."""
@@ -996,84 +994,12 @@ class SynthDriver(NvdaSynthDriver):
         self._rate_scale.set_factor("noise_w", value)
 
     def _set_voice(self, value):
-        if value not in self.availableVoices:
-            value = next(iter(self.availableVoices))
-        try:
-            self._begin_switch(value, self._target_voice_key(value))
-        except VoiceNotFoundError:
-            log.exception(f"Failed to load voice `{value}`")
-            self._announce_switch_failure(value)
-
-    def _begin_switch(self, value, voice_key):
-        origin = self._switch_origin or (self.tts.voice, self.__voice)
-        self.tts.voice = voice_key
-        self._switch_origin = origin
-        self.__voice = value
-        self._forget_cached_choices()
-        self._watch_load(
-            self.tts.speech_options.voice,
-            partial(self._finish_switch, value),
-            partial(self._revert_switch, value, origin),
-        )
-
-    def _target_voice_key(self, value):
-        standard = self._standard_voice_map[value]
-        variant = (
-            DengjenConfig[value].get("variant", "standard")
-            if value in DengjenConfig
-            else "standard"
-        )
-        if variant.lower() == "fast" and standard.fast_variant_key in self._voice_map:
-            return standard.fast_variant_key
-        return standard.key
+        self._voice_switch.set_voice(value)
 
     def _forget_cached_choices(self):
         for attr in ("_availableVariants", "_availableSpeakers"):
             with suppress(AttributeError):
                 delattr(self, attr)
-
-    def _announce_switch_failure(self, value):
-        ui.message(
-            _("Failed to load voice {voice}. Keeping the previous voice.").format(
-                voice=self.availableVoices[value].displayName
-            )
-        )
-
-    def _finish_switch(self, value):
-        self._switch_origin = None
-        self._forget_cached_choices()
-        phrase_cache.clear()
-        if value in DengjenConfig:
-            variant = DengjenConfig[value].get("variant", self.variant)
-        else:
-            variant = self._standard_voice_map[value].variant
-        self._set_variant(variant)
-        self._apply_voice_speaker(value)
-        self._refresh_speech_gui()
-        self._on_voice_ready()
-
-    def _apply_voice_speaker(self, value):
-        speaker = (
-            DengjenConfig[value].get("speaker") if value in DengjenConfig else None
-        )
-        if speaker is not None:
-            self._set_speaker(speaker)
-        else:
-            self._current_speaker = self.tts.speech_options.voice.default_speaker
-
-    def _revert_switch(self, value, previous, error):
-        previous_key, previous_value = previous
-        self._switch_origin = None
-        log.exception(f"Failed to load voice `{value}`", exc_info=error)
-        with suppress(VoiceNotFoundError):
-            self.tts.voice = previous_key
-        self.__voice = previous_value or self._get_voice()
-        self._forget_cached_choices()
-        if previous_value is not None:
-            self._announce_switch_failure(value)
-        self._watch_load(
-            self.tts.speech_options.voice, self._on_voice_ready, self._on_load_failed
-        )
 
     def _get_language(self):
         return self.tts.language
@@ -1082,81 +1008,19 @@ class SynthDriver(NvdaSynthDriver):
         self.tts.language = value
 
     def _get_variant(self):
-        return self.tts.speech_options.voice.variant
+        return self._voice_switch.variant()
 
     def _set_variant(self, value):
-        variant = value.lower()
-        if variant == "standard":
-            voice_key = self.tts.speech_options.voice.standard_variant_key
-        elif variant == "fast":
-            voice_key = self.tts.speech_options.voice.fast_variant_key
-        else:
-            log.info(f"Unknown voice variant: {variant}")
-            return
-        if voice_key not in self._voice_map:
-            return
-        DengjenConfig.setdefault(self.voice, {})["variant"] = value
-        if voice_key == self.tts.voice:
-            self._reapply_scale_settings()
-            return
-        self._begin_switch(self._get_voice(), voice_key)
+        self._voice_switch.set_variant(value)
 
     def _getAvailableVariants(self):
-        std_key, rt_key = DengjenTextToSpeechSystem.get_voice_variants(self.__voice)
-        rv = OrderedDict()
-        if std_key in self._voice_map:
-            rv["standard"] = VoiceInfo("standard", "Standard", self.language)
-        if rt_key != std_key and rt_key in self._voice_map:
-            rv["fast"] = VoiceInfo("fast", "Fast", self.language)
-        return rv
-
-    def _get_variant_independent_voice_id(self, voice_key):
-        return DengjenTextToSpeechSystem.get_voice_variants(voice_key)[0]
-
-    def _get_valid_voices(self):
-        all_voices = OrderedDict()
-        for voice in self.voices:
-            voice_id = self._get_variant_independent_voice_id(voice.key)
-            quality = voice.properties.get("quality")
-            lang = languageHandler.normalizeLanguage(voice.language).replace("_", "-")
-            display_name = (
-                f"{voice.name} ({lang}) - {quality}"
-                if quality
-                else f"{voice.name} ({lang})"
-            )
-            all_voices[voice_id] = VoiceInfo(voice_id, display_name, voice.language)
-        return all_voices
+        return self._voice_switch.available_variants()
 
     def _get_speaker(self):
-        if self._current_speaker is not None:
-            return self._current_speaker
-        if not self.tts.speech_options.voice.is_loaded:
-            return None
-        spk = self.tts.speaker
-        self._current_speaker = spk
-        return spk
+        return self._voice_switch.speaker()
 
     def _set_speaker(self, value):
-        if not self.tts.speech_options.voice.is_loaded:
-            self._current_speaker = value
-            DengjenConfig.setdefault(self.voice, {})["speaker"] = value
-            return
-        try:
-            self.tts.speaker = value
-            self._current_speaker = value
-            DengjenConfig.setdefault(self.voice, {})["speaker"] = value
-        except SpeakerNotFoundError:
-            self._current_speaker = self.tts.speaker
-            DengjenConfig.setdefault(self.voice, {})["speaker"] = self._current_speaker
-        except BackendError:
-            log.exception(
-                "Could not apply the speaker: the speech engine is unreachable"
-            )
-            self._current_speaker = value
-            DengjenConfig.setdefault(self.voice, {})["speaker"] = value
-        phrase_cache.clear()
+        self._voice_switch.set_speaker(value)
 
     def _get_availableSpeakers(self):
-        if not self.tts.speech_options.voice.is_loaded:
-            return {}
-        return {spk: VoiceInfo(spk, spk, None) for spk in self.tts.get_speakers()}
+        return self._voice_switch.available_speakers()

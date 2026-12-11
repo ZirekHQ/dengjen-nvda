@@ -1385,7 +1385,7 @@ class TestVoiceSwitch:
         d.availableVoices = {
             key: _FakeVoiceInfo(f"{key} (en-US)") for key in d.availableVoices
         }
-        d._SynthDriver__voice = VOICE_KEY
+        d._voice_switch.selected = VOICE_KEY
         yield d
         fake_backend.release.set()
         d.terminate()
@@ -1397,7 +1397,7 @@ class TestVoiceSwitch:
 
         switch_driver._set_voice(OTHER_KEY)
 
-        assert switch_driver._SynthDriver__voice == OTHER_KEY
+        assert switch_driver._voice_switch.selected == OTHER_KEY
         assert switch_driver.tts.voice == OTHER_KEY
         assert not switch_driver.tts.speech_options.voice.is_loaded
 
@@ -1434,7 +1434,7 @@ class TestVoiceSwitch:
         switch_driver._set_voice(OTHER_KEY)
 
         wait_until(lambda: ui.message.called)
-        assert switch_driver._SynthDriver__voice == VOICE_KEY
+        assert switch_driver._voice_switch.selected == VOICE_KEY
         assert switch_driver.tts.voice == VOICE_KEY
         (message,), _ = ui.message.call_args
         assert switch_driver.availableVoices[OTHER_KEY].displayName in message
@@ -1444,13 +1444,14 @@ class TestVoiceSwitch:
         switch_driver._set_voice("does-not-exist")
 
         first = next(iter(switch_driver.availableVoices))
-        assert switch_driver._SynthDriver__voice == first
+        assert switch_driver._voice_switch.selected == first
 
     def test_a_superseded_switch_applies_and_reverts_nothing(
         self, switch_driver, fake_backend
     ):
-        switch_driver._finish_switch = MagicMock()
-        switch_driver._revert_switch = MagicMock()
+        switch = switch_driver._voice_switch
+        switch._finish_switch = MagicMock()
+        switch._revert_switch = MagicMock()
         fake_backend.release.clear()
         switch_driver._set_voice(OTHER_KEY)
         slow = switch_driver.tts.speech_options.voice
@@ -1461,8 +1462,8 @@ class TestVoiceSwitch:
         slow.begin_load().add_done_callback(lambda _f: done.set())
         assert done.wait(timeout=5)
 
-        assert switch_driver._finish_switch.call_args_list == [call(VOICE_KEY)]
-        switch_driver._revert_switch.assert_not_called()
+        assert switch._finish_switch.call_args_list == [call(VOICE_KEY)]
+        switch._revert_switch.assert_not_called()
         assert switch_driver.tts.voice == VOICE_KEY
 
     def test_variant_before_the_load_does_not_block(self, switch_driver, fake_backend):
@@ -1511,7 +1512,7 @@ class TestVoiceSwitch:
 
         wait_until(lambda: ui.message.called)
         assert switch_driver.tts.voice == VOICE_KEY
-        assert switch_driver._SynthDriver__voice == VOICE_KEY
+        assert switch_driver._voice_switch.selected == VOICE_KEY
 
     def test_speech_waits_for_a_switch_back_to_a_loaded_voice(
         self, switch_driver, fake_backend, monkeypatch
@@ -1602,8 +1603,134 @@ class TestFailedStartupSwitch:
 
         wait_until(lambda: log.exception.called)
         ui.message.assert_not_called()
-        assert d._SynthDriver__voice == VOICE_KEY
+        assert d._voice_switch.selected == VOICE_KEY
         d.terminate()
+
+
+class TestVoiceSwitchChoices:
+    """The variant and speaker a voice switch picks from saved settings."""
+
+    @pytest.fixture
+    def fake_backend(self, monkeypatch):
+        backend = FakeTTSBackend(
+            default_loaded_voice=LoadedVoice(
+                backend_voice_id="fake-remote-id",
+                supports_streaming_output=False,
+                sample_rate=22050,
+                speakers={"0": "Alice", "1": "Bob"},
+                defaults=SynthOptions(
+                    speaker="Alice", length_scale=1.0, noise_scale=0.667, noise_w=0.8
+                ),
+            )
+        )
+        monkeypatch.setattr(driver_module, "_bootstrap_backend", lambda: backend)
+        return backend
+
+    @pytest.fixture
+    def queued(self, monkeypatch):
+        pending = []
+        monkeypatch.setattr(
+            driver_module.wx,
+            "CallAfter",
+            lambda func, *a, **kw: pending.append(lambda: func(*a, **kw)),
+        )
+        return pending
+
+    @pytest.fixture
+    def choice_driver(self, second_voice, configured_voice, fake_backend):
+        d = SynthDriver()
+        wait_ready(d)
+        d.availableVoices = {
+            key: _FakeVoiceInfo(f"{key} (en-US)") for key in d.availableVoices
+        }
+        yield d
+        d.terminate()
+
+    @staticmethod
+    def _switch(driver, queued, key):
+        driver.voice = key
+        wait_until(lambda: queued)
+        while queued:
+            queued.pop(0)()
+
+    def test_a_saved_fast_variant_is_loaded_for_the_voice(self, choice_driver, queued):
+        DengjenConfig[VOICE_KEY] = {"variant": "fast"}
+
+        self._switch(choice_driver, queued, VOICE_KEY)
+
+        assert choice_driver.tts.voice == FAST_KEY
+        assert choice_driver.variant == "fast"
+
+    def test_a_saved_speaker_is_applied_once_the_voice_loads(
+        self, choice_driver, queued, fake_backend
+    ):
+        DengjenConfig[OTHER_KEY] = {"speaker": "Bob"}
+
+        self._switch(choice_driver, queued, OTHER_KEY)
+
+        assert choice_driver.speaker == "Bob"
+        speakers = [kw.get("speaker") for _, kw in fake_backend.set_synth_options_calls]
+        assert "Bob" in speakers
+
+    def test_without_a_saved_speaker_the_voice_default_is_used(
+        self, choice_driver, queued
+    ):
+        self._switch(choice_driver, queued, OTHER_KEY)
+
+        assert choice_driver.speaker == "Alice"
+
+    def test_an_unknown_speaker_falls_back_to_the_engine_speaker_and_is_saved(
+        self, choice_driver
+    ):
+        choice_driver.speaker = "Nobody"
+
+        assert choice_driver.speaker == "Alice"
+        assert DengjenConfig[choice_driver.voice]["speaker"] == "Alice"
+
+    def test_available_speakers_list_a_loaded_voices_speakers(self, choice_driver):
+        assert list(choice_driver.availableSpeakers) == ["Alice", "Bob"]
+
+    def test_an_unknown_variant_changes_nothing(self, choice_driver):
+        choice_driver.variant = "turbo"
+
+        assert choice_driver.tts.voice == VOICE_KEY
+        assert VOICE_KEY not in DengjenConfig
+
+    def test_a_variant_the_voice_lacks_leaves_standard_saved(
+        self, choice_driver, queued
+    ):
+        self._switch(choice_driver, queued, OTHER_KEY)
+
+        choice_driver.variant = "fast"
+
+        assert choice_driver.tts.voice == OTHER_KEY
+        assert DengjenConfig[OTHER_KEY]["variant"] == "standard"
+
+    def test_variants_offer_fast_only_where_it_is_installed(
+        self, choice_driver, queued
+    ):
+        self._switch(choice_driver, queued, VOICE_KEY)
+        with_fast = list(choice_driver._getAvailableVariants())
+
+        self._switch(choice_driver, queued, OTHER_KEY)
+
+        assert with_fast == ["standard", "fast"]
+        assert list(choice_driver._getAvailableVariants()) == ["standard"]
+
+    def test_a_voice_the_speech_system_cannot_find_is_reported_and_not_switched(
+        self, choice_driver, monkeypatch
+    ):
+        def not_found(_self, key):
+            raise tts_system.VoiceNotFoundError(key)
+
+        system = type(choice_driver.tts)
+        monkeypatch.setattr(system, "voice", property(system.voice.fget, not_found))
+
+        choice_driver.voice = OTHER_KEY
+
+        (message,), _ = ui.message.call_args
+        assert OTHER_KEY in message
+        assert choice_driver.tts.voice == VOICE_KEY
 
 
 class TestSentencePause:
