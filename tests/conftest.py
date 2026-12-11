@@ -7,6 +7,9 @@ modules import REPO_ROOT / SYNTH_PKG_DIR / GLOBAL_PLUGIN_PKG_DIR /
 load_module_from_path from here, so those stay re-exported.
 """
 
+import asyncio
+from concurrent.futures import Future
+
 import pytest
 
 import vendor_libs
@@ -31,3 +34,21 @@ def hosting_overrides():
     section.clear()
     yield section
     section.clear()
+
+
+@pytest.fixture
+def grpc_calls_inline(monkeypatch):
+    """Run each backend gRPC call to completion: the stubbed aio has no engine loop."""
+    from dengjen_neural_voices.adapters import dengjen_grpc
+
+    call = dengjen_grpc._call_restarting_once
+
+    def run(voice_id, request):
+        future = Future()
+        try:
+            future.set_result(asyncio.run(call(voice_id, request)))
+        except Exception as exc:
+            future.set_exception(exc)
+        return future
+
+    monkeypatch.setattr(dengjen_grpc, "_call_restarting_once", run)

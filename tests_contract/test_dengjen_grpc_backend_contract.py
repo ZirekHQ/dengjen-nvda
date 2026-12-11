@@ -292,8 +292,8 @@ def _count_relaunches(monkeypatch):
 def _kill_helper_after_recovery(monkeypatch):
     real_recover = dengjen_grpc._recover
 
-    async def recover_then_die(voice_id):
-        failure = await real_recover(voice_id)
+    async def recover_then_die(voice_id, generation):
+        failure = await real_recover(voice_id, generation)
         _kill_helper()
         return failure
 
