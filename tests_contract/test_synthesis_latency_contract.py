@@ -212,12 +212,6 @@ class TestSynthesisLatencyContract:
             f"the {tier1_ceiling_ms}ms regression ceiling"
         )
 
-    @pytest.mark.xfail(
-        reason="dengjen-tts vocoder output carries ~200ms of unrequested "
-        "trailing silence baked into standard-voice audio, independent of "
-        "appended_silence_ms -- see ZirekHQ/dengjen#184",
-        strict=False,
-    )
     def test_no_unrequested_tail_silence_between_requests(self, backend, loaded_voice):
         # Standard voices use VitsModel, not VitsStreamingModel, so
         # supports_streaming_output is false and synthesize() never returns more
