@@ -116,6 +116,6 @@ jobs:
           python -m coverage combine --append
           python -m coverage xml
 
-      - uses: ZirekHQ/.github/actions/sonar-fork-reports@9bda4e01378177695b72574c53a9e6f166438f13 # v1.4.1
+      - uses: ZirekHQ/.github/actions/sonar-fork-reports@8852cfca1b7325b06584b4dbe54b728565f6a387 # v1.4.2
         with:
           reports: coverage.xml
