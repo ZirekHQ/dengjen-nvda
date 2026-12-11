@@ -198,6 +198,107 @@ class TestSliderMapping:
         assert scales == sorted(scales)
 
 
+class TestPerVoiceFactors:
+    @staticmethod
+    def _switchable_controller():
+        current = {"id": "voice_a"}
+        controller = rate_scale.RateScale(
+            lambda: _tts(_voice()), lambda: current["id"], _percent_to_param
+        )
+        return controller, current
+
+    def test_a_value_set_on_one_voice_does_not_carry_to_the_next(self):
+        controller, current = self._switchable_controller()
+        controller.set_factor("noise_scale", 80)
+
+        current["id"] = "voice_b"
+
+        assert controller.get_factor("noise_scale") == 50
+
+    def test_the_value_comes_back_when_the_voice_does(self):
+        controller, current = self._switchable_controller()
+        controller.set_factor("noise_w", 80)
+        current["id"] = "voice_b"
+        controller.set_factor("noise_w", 20)
+
+        current["id"] = "voice_a"
+
+        assert controller.get_factor("noise_w") == 80
+
+    @pytest.mark.parametrize("name", ["noise_scale", "length_scale", "noise_w"])
+    def test_a_value_is_saved_for_its_voice(self, name):
+        controller, _current = self._switchable_controller()
+
+        controller.set_factor(name, 80)
+
+        assert config.conf["speech"][SECTION]["voice_a"][name] == 80
+
+    def test_a_saved_value_is_read_back_by_a_new_controller(self):
+        first, _current = self._switchable_controller()
+        first.set_factor("length_scale", 30)
+
+        second, _current = self._switchable_controller()
+
+        assert second.get_factor("length_scale") == 30
+
+    def test_each_voice_reads_its_own_saved_value(self):
+        controller, current = self._switchable_controller()
+        controller.set_factor("noise_scale", 80)
+        current["id"] = "voice_b"
+        controller.set_factor("noise_scale", 20)
+        fresh, fresh_current = self._switchable_controller()
+
+        fresh_current["id"] = "voice_b"
+
+        assert fresh.get_factor("noise_scale") == 20
+
+    def test_a_voice_with_no_saved_value_reads_fifty(self):
+        controller, current = self._switchable_controller()
+        controller.set_factor("noise_scale", 80)
+
+        current["id"] = "voice_never_tuned"
+
+        assert controller.get_factor("noise_scale") == 50
+
+    def test_reapplying_a_voice_saves_nothing_for_it(self):
+        controller, current = self._switchable_controller()
+        current["id"] = "voice_never_tuned"
+
+        controller.reapply()
+
+        assert "voice_never_tuned" not in config.conf["speech"][SECTION]
+
+    def test_syncing_the_length_scale_saves_nothing_for_an_untuned_voice(self):
+        controller, current = self._switchable_controller()
+        current["id"] = "voice_never_tuned"
+
+        controller.sync_length_scale()
+
+        assert "voice_never_tuned" not in config.conf["speech"][SECTION]
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"), [("80", 80), (80, 80), ("junk", 50), ("150", 50)]
+    )
+    def test_a_saved_value_is_read_as_a_slider_position(self, stored, expected):
+        config.conf["speech"][SECTION]["voice_a"] = {"noise_scale": stored}
+        controller, _current = self._switchable_controller()
+
+        assert controller.get_factor("noise_scale") == expected
+
+    def test_the_new_voice_gets_its_own_value_when_it_loads(self):
+        voice = _voice()
+        current = {"id": "voice_a"}
+        controller = rate_scale.RateScale(
+            lambda: _tts(voice), lambda: current["id"], _percent_to_param
+        )
+        controller.set_factor("noise_scale", 100)
+        current["id"] = "voice_b"
+
+        controller.reapply()
+
+        assert voice.noise_scale == pytest.approx(DEFAULTS.noise_scale)
+
+
 class TestScaleFactors:
     def test_an_unchanged_noise_w_is_not_pushed_again(self):
         voice = _voice()

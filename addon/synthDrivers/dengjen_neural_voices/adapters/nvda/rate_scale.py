@@ -126,7 +126,7 @@ class RateScale:
         self.rate_boost = False
         self.raw_engine_rate = None
         self.pushed_length_scale = None
-        self._factors = dict.fromkeys(SCALE_SETTINGS)
+        self._factors = {}
 
     def _current_voice(self):
         return getattr(getattr(self._tts(), "speech_options", None), "voice", None)
@@ -196,7 +196,7 @@ class RateScale:
         effective = self.effective_scale(voice, "length_scale", value)
         if self._is_pushed_length_scale(voice, effective):
             return
-        self.set_factor("length_scale", value, force=True)
+        self.apply_factor("length_scale", value)
 
     def invalidate_pushed_length_scale(self):
         """Mark the cached backend `length_scale` dirty so the next task resynchronizes."""
@@ -251,22 +251,33 @@ class RateScale:
 
     def get_factor(self, name):
         """Return the 0-100 slider value of scale setting `name`."""
-        factor = self._factors[name]
-        if factor is not None:
-            return factor
-        voice_id = self._voice_id()
-        if voice_id in DengjenConfig:
-            factor = DengjenConfig[voice_id].get(name, DEFAULT_SLIDER)
-            self._factors[name] = factor
-            return factor
-        return DEFAULT_SLIDER
+        key = (self._voice_id(), name)
+        if key not in self._factors:
+            self._factors[key] = self._saved_factor(*key)
+        return self._factors[key]
 
-    def set_factor(self, name, value, force=False):
-        """Store slider `value` for scale setting `name` and push it to a loaded voice."""
-        spec = SCALE_SETTINGS[name]
-        if not force and spec.skip_if_unchanged and self._factors[name] == value:
+    @staticmethod
+    def _saved_factor(voice_id, name):
+        if voice_id not in DengjenConfig:
+            return DEFAULT_SLIDER
+        try:
+            saved = int(DengjenConfig[voice_id].get(name, DEFAULT_SLIDER))
+        except (TypeError, ValueError):
+            return DEFAULT_SLIDER
+        return saved if 0 <= saved <= 100 else DEFAULT_SLIDER
+
+    def set_factor(self, name, value):
+        """Save slider `value` of scale setting `name` for the current voice and push it to a loaded voice."""
+        voice_id = self._voice_id()
+        key = (voice_id, name)
+        if SCALE_SETTINGS[name].skip_if_unchanged and self._factors.get(key) == value:
             return
-        self._factors[name] = value
+        self._factors[key] = value
+        DengjenConfig.setdefault(voice_id, {})[name] = value
+        self.apply_factor(name, value)
+
+    def apply_factor(self, name, value):
+        """Push slider `value` of scale setting `name` to a loaded voice without saving it."""
         if name == "length_scale":
             self.apply_rate_split(push_scale=False)
         voice = self._tts().speech_options.voice
@@ -328,7 +339,7 @@ class RateScale:
         """Reapply the rate split and every scale slider, for a voice that just loaded."""
         self.apply_rate_split(push_scale=False)
         for name in SCALE_SETTINGS:
-            self.set_factor(name, self.get_factor(name), force=True)
+            self.apply_factor(name, self.get_factor(name))
 
     def task_length_scale(self, voice):
         """Return the current effective `length_scale` for `voice`, or None."""
