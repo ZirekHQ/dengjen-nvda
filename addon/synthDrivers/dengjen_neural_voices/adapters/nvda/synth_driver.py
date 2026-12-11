@@ -43,7 +43,7 @@ addonHandler.initTranslation()
 
 
 class SynthUnavailableError(RuntimeError):
-    """The synthesizer cannot start. NVDA reports the load as failed and picks another."""
+    """Raised when the synthesizer cannot start."""
 
 
 def _bootstrap_backend():  # pragma: no cover

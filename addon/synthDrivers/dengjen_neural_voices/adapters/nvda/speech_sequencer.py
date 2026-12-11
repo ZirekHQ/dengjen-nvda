@@ -42,9 +42,13 @@ class SequencerHooks:
     """The driver callbacks the sequencer needs.
 
     `scaled_voice` returns the voice the scale settings were last applied to.
-    `player_for` returns the player for a sample rate. `watch_load` calls its
-    ready or failed callback when a voice finishes loading, unless the driver
-    has terminated or, for `current_only`, the voice is no longer current.
+    `player_for` returns the player for a sample rate. `effects` returns the
+    audio effects for the next task. `watch_load` calls its ready or failed
+    callback when a voice finishes loading, unless the driver has terminated
+    or, for `current_only`, the voice is no longer current. `on_voice_ready`
+    runs when a waiting voice has loaded. `on_index_reached` receives each
+    reached NVDA index. `loudness` holds the loudness memory. `on_engine_lost`
+    runs when the engine cannot restart.
     """
 
     scaled_voice: typing.Callable[[], typing.Any]
@@ -145,7 +149,10 @@ class SpeechSequencer:
             log.error("Failed to load a language voice", exc_info=error)
 
     def build_tasks(self, speech_sequence):
-        """Convert an NVDA speech sequence into executable speech and break tasks."""
+        """Convert an NVDA speech sequence into executable speech and break tasks.
+
+        Also syncs `length_scale` and sets `self.player` for the sequence.
+        """
         tts = self._tts()
         self._rate_scale.sync_length_scale()
         speech_seq = []
@@ -254,7 +261,7 @@ class SpeechSequencer:
         return spk
 
     def _apply_speech_command(self, item, default_lang, default_raw_rate=None):
-        """Apply an inline NVDA speech command to the active synthesis context."""
+        """Apply an inline NVDA speech command; return a `BreakTask` for a break, else None."""
         tts = self._tts()
         item_type = type(item)
         if item_type is BreakCommand:

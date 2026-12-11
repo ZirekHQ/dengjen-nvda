@@ -1,8 +1,4 @@
-"""
-Tests for adapters/nvda/rate_scale.py: the rate, rate boost and model scale
-sliders the synth driver delegates to. The driver-level behaviour is pinned in
-test_synth_driver.py; these cover the edges a real driver does not reach.
-"""
+"""Edge cases for adapters/nvda/rate_scale.py."""
 
 import asyncio
 from types import SimpleNamespace

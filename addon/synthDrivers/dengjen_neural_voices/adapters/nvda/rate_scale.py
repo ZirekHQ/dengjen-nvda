@@ -1,7 +1,7 @@
 """Speech rate and model scale sliders for the NVDA synth driver.
 
-The rate above normal speed is split between the voice model's
-`length_scale` and Sonic's speed-up, so fast speech keeps its quality.
+The rate above normal speed goes to the voice model's `length_scale` down to
+`RATE_LENGTH_SCALE_FLOOR`. Sonic's `tts.rate` takes the rest.
 """
 
 import asyncio
@@ -199,7 +199,7 @@ class RateScale:
         self.apply_factor("length_scale", value)
 
     def invalidate_pushed_length_scale(self):
-        """Mark the cached backend `length_scale` dirty so the next task resynchronizes."""
+        """Mark the cached backend `length_scale` dirty and clear the phrase cache."""
         self.pushed_length_scale = None
         phrase_cache.clear()
 
@@ -277,7 +277,10 @@ class RateScale:
         self.apply_factor(name, value)
 
     def apply_factor(self, name, value):
-        """Push slider `value` of scale setting `name` to a loaded voice without saving it."""
+        """Push slider `value` of scale setting `name` to a loaded voice without saving it.
+
+        A `length_scale` change also reapplies the rate split. The phrase cache is cleared.
+        """
         if name == "length_scale":
             self.apply_rate_split(push_scale=False)
         voice = self._tts().speech_options.voice
@@ -294,8 +297,10 @@ class RateScale:
             log.exception(f"Could not apply {name}: the speech engine is unreachable")
 
     def _scaled(self, voice, name, value):
-        """Map slider `value` linearly from the minimum scale at 0 to the voice
-        default at 50, and on to the default times the multiplier at 100."""
+        """Map slider `value` from the minimum scale at 0 to the voice default at 50.
+
+        Above 50 the map goes on to the default times the multiplier at 100.
+        """
         default = getattr(voice.default_scales, name)
         if value == DEFAULT_SLIDER:
             return default

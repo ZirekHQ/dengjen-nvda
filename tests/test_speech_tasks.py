@@ -1,8 +1,4 @@
-"""
-Tests for the speech tasks a built speech sequence runs: the done, index and
-break tasks, the sequence runner, and the SpeechTask edges the driver-level
-tests in test_synth_driver.py do not reach.
-"""
+"""Edge cases for adapters/nvda/speech_tasks.py."""
 
 import array
 import asyncio

@@ -758,9 +758,7 @@ def _cancel_relaunch():
 async def _relaunched():
     """Join the running relaunch or start one, and return the replay failures by voice.
 
-    A second relaunch started while one runs would reap the first one's helper.
-    The shield keeps one cancelled caller from cancelling the relaunch the others
-    share, which would leave voices unloaded on the new helper.
+    Callers share one relaunch. A second relaunch would reap the first one's helper.
     """
     if _STATE.closing:
         raise RuntimeError("the add-on is shutting down")

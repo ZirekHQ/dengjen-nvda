@@ -1,8 +1,4 @@
-"""
-Tests for adapters/nvda/voice_switch.py: the voice, variant and speaker choice
-the synth driver delegates to. The driver-level switching is pinned in
-test_synth_driver.py; these cover the edges a real driver does not reach.
-"""
+"""Edge cases for adapters/nvda/voice_switch.py."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call

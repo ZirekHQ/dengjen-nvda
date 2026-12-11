@@ -6,7 +6,7 @@ and switching.
 
 Executes the real synth_driver.py under the stubs conftest.py installs, against
 a fake on-disk voice and a fake backend. A voice that exists on disk but fails
-to load (issue #69) must leave the previously active voice current and make
+to load must leave the previously active voice current and make
 NVDA report a message instead of an error chime.
 """
 
@@ -360,10 +360,11 @@ class TestSpeechTask:
 
 
 class TestBuildSpeechTasks:
-    """`SpeechSequencer.build_tasks` is where flush/cancel ordering bugs have
-    historically shipped: pending text must be flushed into its own task
-    before a command takes effect, and index callbacks must fire after
-    every task that precedes them, never before."""
+    """`SpeechSequencer.build_tasks` flush and index ordering.
+
+    Pending text is flushed into its own task before a command takes effect.
+    Index callbacks fire after every task that precedes them, never before.
+    """
 
     def test_plain_text_becomes_a_single_speech_task_then_done(self, driver):
         tasks = driver._sequencer.build_tasks(["hello world"])
@@ -2277,9 +2278,7 @@ class TestRateLengthScaleSplit:
 
         driver.rateBoost = True
         assert driver.rate == 50
-        assert (
-            driver._rate_scale.raw_engine_rate == 50
-        )  # 3.0x target -> sonic 2.25x (rate 35)
+        assert driver._rate_scale.raw_engine_rate == 50
         assert driver.tts.speech_options.voice.length_scale == pytest.approx(0.75)
         assert driver.tts.rate == 35
 
@@ -2587,7 +2586,7 @@ class TestRateLengthScaleSplit:
 
     def test_clamped_length_scale_slider_preserves_full_sonic_speedup(self, driver):
         """Ensure Sonic receives full speedup when length_scale is already clamped at 0.10."""
-        driver.length_scale = 0  # base scale = 0.10 (lower clamp)
+        driver.length_scale = 0  # below _MIN_SCALE, so the clamp applies
         driver.rate = 100  # 2.50x target speedup; model stays at 0.10 (1.0x additional)
 
         voice = driver.tts.speech_options.voice

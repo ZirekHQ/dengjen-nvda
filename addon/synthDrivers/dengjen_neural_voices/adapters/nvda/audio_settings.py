@@ -45,7 +45,7 @@ class AudioSettings:
         """Store the slider value clamped to a whole percent from 0 to 100.
 
         `apply` runs before the phrase cache is cleared, and an error from it
-        leaves the cache untouched.
+        leaves the cache untouched. The stored value stays when `apply` raises.
         """
         self.sentence_pause = max(0, min(100, int(value)))
         apply()

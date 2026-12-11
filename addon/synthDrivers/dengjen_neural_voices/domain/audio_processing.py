@@ -72,7 +72,7 @@ def _panned(samples: array.array, gains: tuple[float, float]) -> array.array:
 
 
 class LoudnessMemory:
-    """The normaliser gain, kept across the speech of one voice.
+    """The normalize gain, kept across the speech of one voice.
 
     A gain of None means no chunk has set it. `for_voice` clears the gain when
     the voice differs from the one that set it, and returns the memory.

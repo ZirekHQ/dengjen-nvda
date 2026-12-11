@@ -1,5 +1,4 @@
-"""Tests for the focus pan and PlayerCache
-(addon/synthDrivers/dengjen_neural_voices/adapters/nvda/audio_players.py)."""
+"""Tests for the focus pan and `PlayerCache`."""
 
 import sys
 from types import SimpleNamespace

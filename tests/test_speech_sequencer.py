@@ -1,8 +1,4 @@
-"""
-Tests for adapters/nvda/speech_sequencer.py: speech that waits for its voices,
-task building from the driver's audio settings, and cancel. The driver-level
-behaviour is pinned in test_synth_driver.py.
-"""
+"""Edge cases for adapters/nvda/speech_sequencer.py."""
 
 from dataclasses import replace
 from types import SimpleNamespace

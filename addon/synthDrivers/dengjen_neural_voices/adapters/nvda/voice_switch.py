@@ -191,7 +191,6 @@ class VoiceSwitch:
         )
 
     def variant(self):
-        """Return the current voice's variant name."""
         return self._tts().speech_options.voice.variant
 
     def _variant_key(self, variant):
@@ -204,7 +203,11 @@ class VoiceSwitch:
         return None
 
     def set_variant(self, value):
-        """Switch to installed variant `value`; save it once it has loaded."""
+        """Switch to installed variant `value`.
+
+        Another voice's variant is saved once it has loaded. The current
+        voice's variant is saved at once.
+        """
         voice_key = self._variant_key(value.lower())
         if voice_key not in self._voice_map:
             return
@@ -228,7 +231,10 @@ class VoiceSwitch:
         return variants
 
     def speaker(self):
-        """Return the current speaker, reading it from a loaded voice once."""
+        """Return the current speaker, or None while the voice is not loaded.
+
+        The first read from a loaded voice is remembered.
+        """
         if self.current_speaker is not None:
             return self.current_speaker
         tts = self._tts()
@@ -243,7 +249,12 @@ class VoiceSwitch:
         DengjenConfig.setdefault(self.current_voice_id(), {})["speaker"] = speaker
 
     def set_speaker(self, value):
-        """Apply and save speaker `value`, or the engine's speaker if it is unknown."""
+        """Apply and save speaker `value`.
+
+        A voice that is not loaded, or an engine that is unreachable, saves
+        `value` without applying it. An unknown speaker saves the engine's
+        speaker instead.
+        """
         tts = self._tts()
         if not tts.speech_options.voice.is_loaded:
             self._save_speaker(value)

@@ -1,7 +1,7 @@
 """
 Tests for the helper restart: when dengjen-tts-grpc.exe exits mid-session the
 backend relaunches it once, replays every loaded voice onto the new helper and
-retries the utterance (#400). The real helper is covered by tests_contract/.
+retries the utterance. The real helper is covered by tests_contract/.
 """
 
 import asyncio

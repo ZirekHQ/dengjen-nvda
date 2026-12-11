@@ -171,11 +171,10 @@ class SpeechTask:
         return collected
 
     async def _apply_temporary_length_scale(self, voice, restore_box):
-        """Temporarily override `voice.length_scale` when requested for this task.
+        """Override `voice.length_scale` for this task; return False if none applied.
 
-        Populates `restore_box` with `[orig, start_version]` atomically under
-        `state.io_lock` as soon as the override write succeeds so a concurrent
-        cancellation cannot skip restoration.
+        Fills `restore_box` with `[orig, start_version]` under `state.io_lock`
+        as soon as the write succeeds, so a cancellation cannot skip restoration.
         """
         if self.length_scale is None:
             return False
@@ -242,8 +241,6 @@ class SpeechTask:
 
     @staticmethod
     async def _restore_speaker(voice, orig):
-        """Restore `voice.speaker` after a per-task override."""
-
         def _set_spk():
             try:
                 voice.speaker = orig
