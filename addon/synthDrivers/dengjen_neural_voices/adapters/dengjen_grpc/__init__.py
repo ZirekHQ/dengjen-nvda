@@ -838,23 +838,28 @@ async def _relaunched(generation):
     """Join the running relaunch, or start one, and return the replay failures by voice.
 
     Returns no failures when ``generation`` is stale and no relaunch is running.
+    Raises ``EngineRestartError`` when no helper could be started.
     """
-    if _STATE.closing:
-        raise RuntimeError("the add-on is shutting down")
-    task = _relaunch_task(generation)
-    # The shield keeps one cancelled caller from cancelling the relaunch the others share.
-    return {} if task is None else await asyncio.shield(task)
-
-
-async def _load_after_relaunch(voice_id, failures):
-    """Raise the replay failure of ``voice_id``, or load it when the replay skipped it."""
-    if voice_id in failures:
-        raise failures[voice_id]
-    await _ensure_voice_loaded(voice_id)
+    try:
+        if _STATE.closing:
+            raise RuntimeError("the add-on is shutting down")
+        task = _relaunch_task(generation)
+        # The shield keeps one cancelled caller from cancelling the relaunch the others share.
+        return {} if task is None else await asyncio.shield(task)
+    except Exception as exc:
+        raise EngineRestartError(str(exc)) from exc
 
 
 async def _recover(voice_id, generation):
-    await _load_after_relaunch(voice_id, await _relaunched(generation))
+    """Serve ``voice_id`` from a helper newer than ``generation``.
+
+    Raises ``EngineRestartError`` when no helper started, and the replay failure
+    of ``voice_id`` when the helper could not restore it.
+    """
+    failures = await _relaunched(generation)
+    if voice_id in failures:
+        raise failures[voice_id]
+    await _ensure_voice_loaded(voice_id)
 
 
 def _remember_voice(key, config_path):
@@ -869,11 +874,9 @@ def _remember_options(key, options):
 
 async def _restart_engine(cause, voice_id, generation):
     try:
-        failures = await _relaunched(generation)
-    except Exception as exc:
+        await _recover(voice_id, generation)
+    except EngineRestartError as exc:
         raise EngineRestartError(_with_espeak_hint(str(exc))) from cause
-    try:
-        await _load_after_relaunch(voice_id, failures)
     except Exception as exc:
         raise SynthesisError(_with_espeak_hint(str(exc))) from cause
 
