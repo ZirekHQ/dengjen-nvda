@@ -7,6 +7,7 @@ set -euo pipefail
 user="${DENGJEN_VM_USER:-ali}"
 repo="${DENGJEN_VM_REPO:-C:\\Users\\${user}\\dengjen-nvda}"
 timeout_s="${DENGJEN_VM_TIMEOUT:-1500}"
+max_cpu_pressure="${DENGJEN_VM_MAX_CPU_PRESSURE:-10}"
 pytest_args=("${@:-tests_e2e/}")
 root="$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
@@ -14,11 +15,22 @@ trap 'rm -rf "$work"' EXIT
 
 vm() { vmrun -T ws -gu "$user" -gp "$DENGJEN_VM_PASS" "$@" 2> >(grep -v 'AppLoader\|libaio' >&2); }
 die() { echo "vm-e2e: $*" >&2; exit 2; }
+# Percent of the last 60 s in which some host task waited for a CPU; empty without PSI.
+host_cpu_pressure() { sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/cpu 2>/dev/null || true; }
+runs_latency_tests() { printf '%s\n' "${pytest_args[@]}" | grep -qE 'latency|^tests_contract/?$'; }
+above_limit() { [ -n "$1" ] && awk -v p="$1" -v m="$max_cpu_pressure" 'BEGIN { exit !(p > m) }'; }
+report_cpu_pressure() { echo "vm-e2e: host CPU pressure $1: $(host_cpu_pressure || true)% (limit ${max_cpu_pressure}%)" >&2; }
 
 vmrun list 2>/dev/null | grep -qxF "$DENGJEN_VM_VMX" \
   || die "VM not running. Start it (vmrun -T ws start \"\$DENGJEN_VM_VMX\") and log in on its console."
 vm listProcessesInGuest "$DENGJEN_VM_VMX" | grep -qi "explorer.exe" \
   || die "no interactive desktop session in the guest. Log in on the VM console."
+
+report_cpu_pressure "before the run"
+pressure="$(host_cpu_pressure)"
+if runs_latency_tests && above_limit "$pressure"; then
+  die "host CPU pressure ${pressure}% is above ${max_cpu_pressure}%, so latency results would measure the host. Stop other host jobs or raise DENGJEN_VM_MAX_CPU_PRESSURE."
+fi
 
 cd "$root"
 # scons treats the bundle as up to date after edits inside addon/, so a stale one would be tested.
@@ -79,6 +91,7 @@ done
 
 [ -f "$work/run.log" ] || die "no log produced within ${timeout_s}s"
 cat "$work/run.log"
+report_cpu_pressure "after the run"
 code="$(sed -n 's/^DONE_EXIT_\([0-9]*\).*/\1/p' "$work/run.log" | tail -n1)"
 [ -n "$code" ] || die "run did not finish within ${timeout_s}s (partial log above)"
 exit "$code"
