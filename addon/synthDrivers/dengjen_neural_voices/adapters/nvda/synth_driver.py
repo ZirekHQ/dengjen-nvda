@@ -10,7 +10,6 @@ from autoSettingsUtils.driverSetting import (
     NumericDriverSetting,
 )
 from logHandler import log
-from nvwave import WavePlayer
 from speech.commands import (
     BreakCommand,
     IndexCommand,
@@ -34,6 +33,7 @@ from ...domain.phrase_cache import phrase_cache
 from ...domain.tts_system import DengjenTextToSpeechSystem, SpeechOptions
 from ...helpers import update_displaied_params_on_voice_change
 from ...ports.tts_backend import BackendUnavailableError
+from .audio_players import PlayerCache, focus_pan
 from .rate_scale import RateScale
 from .speech_sequencer import SequencerHooks, SpeechSequencer, TaskEffects
 from .voice_switch import SwitchHooks, VoiceSwitch, valid_voices
@@ -65,25 +65,6 @@ def _bootstrap_backend():  # pragma: no cover
     return backend
 
 
-def _get_focus_pan() -> float:
-    try:
-        import api
-        import wx
-
-        obj = api.getFocusObject()
-        if obj is None or obj.location is None:
-            return 0.0
-        loc = obj.location
-        screen_width = wx.SystemSettings.GetMetric(wx.SYS_SCREEN_X)
-        if screen_width <= 0:
-            return 0.0
-        centre_x = loc.left + loc.width / 2.0
-        pan = (centre_x / screen_width) * 2.0 - 1.0
-        return max(-1.0, min(1.0, pan))
-    except Exception:
-        return 0.0
-
-
 def speaker_setting():
     """Factory function for creating speaker setting."""
     return DriverSetting(
@@ -92,10 +73,6 @@ def speaker_setting():
         availableInSettingsRing=True,
         displayName=_("Speaker"),
     )
-
-
-def create_wave_player(sample_rate, channels=1):
-    return WavePlayer(channels=channels, samplesPerSec=sample_rate, bitsPerSample=16)
 
 
 class SynthDriver(NvdaSynthDriver):
@@ -165,13 +142,18 @@ class SynthDriver(NvdaSynthDriver):
                 forget_cached_choices=self._forget_cached_choices,
             ),
         )
+        self._player_cache = PlayerCache(
+            volume=lambda: self.tts.volume,
+            spatial_audio=self._get_spatial_audio,
+            disable_spatial_audio=self._disable_spatial_audio,
+        )
         self._sequencer = SpeechSequencer(
             lambda: self.tts,
             self._rate_scale,
             self._voice_switch,
             SequencerHooks(
                 scaled_voice=lambda: self._scaled_voice,
-                player_for=self._get_or_create_player,
+                player_for=self._player_cache.get,
                 effects=self._task_effects,
                 watch_load=self._watch_load,
                 on_voice_ready=self._on_voice_ready,
@@ -181,7 +163,6 @@ class SynthDriver(NvdaSynthDriver):
         self.tts = None
         super().__init__()
 
-        self._players = {}
         self._scaled_voice = None
         self._terminated = False
         try:
@@ -231,9 +212,7 @@ class SynthDriver(NvdaSynthDriver):
         self.cancel()
         if self.tts is not None:
             self.tts.shutdown()
-        for player in self._players.values():
-            player.close()
-        self._players.clear()
+        self._player_cache.close_all()
         self._sequencer.release_players()
         self._rate_scale.pushed_length_scale = None
 
@@ -297,7 +276,7 @@ class SynthDriver(NvdaSynthDriver):
             spatial_audio=spatial,
             night_mode=self._get_night_mode(),
             structural_reading=self._get_structural_reading(),
-            pan=_get_focus_pan() if spatial else 0.0,
+            pan=focus_pan() if spatial else 0.0,
         )
 
     @property
@@ -341,6 +320,9 @@ class SynthDriver(NvdaSynthDriver):
         self._spatial_audio_enabled = bool(value)
         phrase_cache.clear()
 
+    def _disable_spatial_audio(self):
+        self._spatial_audio_enabled = False
+
     def _get_structural_reading(self):
         return getattr(self, "_structural_reading_enabled", False)
 
@@ -368,30 +350,6 @@ class SynthDriver(NvdaSynthDriver):
             else None
         )
 
-    def _get_or_create_player(self, sample_rate):
-        channels = 2 if self._get_spatial_audio() else 1
-        key = sample_rate if channels == 1 else (sample_rate, channels)
-        if key not in self._players:
-            player, key = self._open_player(sample_rate, channels)
-            player.setVolume(all=self.tts.volume / 100)
-            self._players[key] = player
-        return self._players[key]
-
-    def _open_player(self, sample_rate, channels):
-        if channels == 1:
-            return create_wave_player(sample_rate), sample_rate
-        try:
-            player = create_wave_player(sample_rate, channels=channels)
-            return player, (sample_rate, channels)
-        except (TypeError, OSError):
-            log.warning(
-                "Stereo playback is unavailable; turning spatial audio off",
-                exc_info=True,
-            )
-            self._spatial_audio_enabled = False
-            existing = self._players.get(sample_rate)
-            return existing or create_wave_player(sample_rate), sample_rate
-
     def _get_rateBoost(self):
         return self._rate_scale.rate_boost
 
@@ -409,8 +367,7 @@ class SynthDriver(NvdaSynthDriver):
 
     def _set_volume(self, value):
         self.tts.volume = value
-        for player in self._players.values():
-            player.setVolume(all=value / 100)
+        self._player_cache.set_volume(value)
 
     def _get_pitch(self):
         return self.tts.pitch

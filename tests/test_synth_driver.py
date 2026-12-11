@@ -23,6 +23,7 @@ import pytest
 import ui
 from dengjen_neural_voices._config import DengjenConfig
 from dengjen_neural_voices.adapters.nvda import (
+    audio_players,
     rate_scale,
     speech_sequencer,
     speech_tasks,
@@ -208,7 +209,7 @@ class TestConstruction:
         def no_device(_sample_rate):
             raise OSError("Couldn't open specified or default audio device")
 
-        monkeypatch.setattr(driver_module, "create_wave_player", no_device)
+        monkeypatch.setattr(audio_players, "create_wave_player", no_device)
         d = SynthDriver()
         try:
             assert d.tts is not None
@@ -403,7 +404,7 @@ class TestBuildSpeechTasks:
             speech_tasks = [t for t in tasks if isinstance(t, SpeechTask)]
             assert len(speech_tasks) == 2
             assert speech_tasks[0].player is first_player
-            second_player = driver._players[24000]
+            second_player = driver._player_cache.players[24000]
             assert speech_tasks[1].player is second_player
             assert second_player is not first_player
             done_task = tasks[-1]
@@ -527,7 +528,7 @@ class TestBuildSpeechTasks:
 class TestPlayerCreation:
     @pytest.fixture
     def stereo_failing(self, monkeypatch):
-        real = driver_module.create_wave_player
+        real = audio_players.create_wave_player
 
         def install(error):
             def create(sample_rate, channels=1):
@@ -535,7 +536,7 @@ class TestPlayerCreation:
                     raise error
                 return real(sample_rate)
 
-            monkeypatch.setattr(driver_module, "create_wave_player", create)
+            monkeypatch.setattr(audio_players, "create_wave_player", create)
 
         return install
 
@@ -546,30 +547,70 @@ class TestPlayerCreation:
         stereo_failing(error)
         driver.spatial_audio = True
 
-        player = driver._get_or_create_player(22050)
+        player = driver._player_cache.get(22050)
 
         assert driver.spatial_audio is False
-        assert driver._players[22050] is player
+        assert driver._player_cache.players[22050] is player
 
     def test_a_stereo_failure_reuses_the_existing_mono_player(
         self, driver, stereo_failing
     ):
         driver.spatial_audio = False
-        mono = driver._get_or_create_player(22050)
+        mono = driver._player_cache.get(22050)
         stereo_failing(OSError("bad format"))
         driver.spatial_audio = True
 
-        assert driver._get_or_create_player(22050) is mono
-        assert list(driver._players.values()) == [mono]
+        assert driver._player_cache.get(22050) is mono
+        assert list(driver._player_cache.players.values()) == [mono]
 
     def test_a_mono_failure_is_not_swallowed(self, driver, monkeypatch):
         def create(sample_rate, channels=1):
             raise OSError("no device")
 
-        monkeypatch.setattr(driver_module, "create_wave_player", create)
+        monkeypatch.setattr(audio_players, "create_wave_player", create)
 
         with pytest.raises(OSError):
-            driver._get_or_create_player(22050)
+            driver._player_cache.get(22050)
+
+    def test_a_stereo_failure_keeps_the_cached_phrases(
+        self, driver, stereo_failing, monkeypatch
+    ):
+        driver.spatial_audio = True
+        stereo_failing(OSError("bad format"))
+        clear = MagicMock()
+        monkeypatch.setattr(driver_module.phrase_cache, "clear", clear)
+
+        driver._player_cache.get(22050)
+
+        assert driver.spatial_audio is False
+        clear.assert_not_called()
+
+    def test_mono_and_stereo_players_are_kept_apart(self, driver):
+        driver.spatial_audio = False
+        mono = driver._player_cache.get(22050)
+        driver.spatial_audio = True
+        stereo = driver._player_cache.get(22050)
+
+        assert stereo is not mono
+        assert driver._player_cache.get(22050) is stereo
+        driver.spatial_audio = False
+        assert driver._player_cache.get(22050) is mono
+
+    def test_a_volume_change_reaches_every_cached_player(self, driver, monkeypatch):
+        created = []
+
+        def create(_sample_rate, channels=1):
+            created.append(MagicMock())
+            return created[-1]
+
+        monkeypatch.setattr(audio_players, "create_wave_player", create)
+        driver._player_cache.get(16000)
+        driver._player_cache.get(22050)
+
+        driver.volume = 30
+
+        for player in created:
+            assert player.setVolume.call_args == call(all=0.3)
 
 
 class TestLifecycle:
@@ -681,7 +722,7 @@ class TestLifecycle:
             driver._sequencer.build_tasks(
                 ["hello", _lang_change_command("fr_FR"), "bonjour"]
             )
-            second_player = driver._players[24000]
+            second_player = driver._player_cache.players[24000]
             first_player.stop = MagicMock()
             second_player.stop = MagicMock()
 
@@ -712,7 +753,7 @@ class TestLifecycle:
             driver._sequencer.build_tasks(
                 ["hello", _lang_change_command("fr_FR"), "bonjour"]
             )
-            second_player = driver._players[24000]
+            second_player = driver._player_cache.players[24000]
             first_player.pause = MagicMock()
             second_player.pause = MagicMock()
 
@@ -725,13 +766,13 @@ class TestLifecycle:
 
     def test_terminate_closes_every_player_and_clears_them(self, driver):
         extra_player = MagicMock()
-        driver._players["extra"] = extra_player
+        driver._player_cache.players["extra"] = extra_player
         real_player = _first_player(driver)
         real_player.close = MagicMock()
         driver.terminate()
         real_player.close.assert_called_once()
         extra_player.close.assert_called_once()
-        assert driver._players == {}
+        assert driver._player_cache.players == {}
 
 
 class TestProcessSpeechSequence:
@@ -857,7 +898,7 @@ class TestSettings:
         assert (effects.spatial_audio, effects.pan) == (False, 0.0)
 
     def test_spatial_audio_takes_the_focus_pan(self, driver, monkeypatch):
-        monkeypatch.setattr(driver_module, "_get_focus_pan", lambda: 0.3)
+        monkeypatch.setattr(driver_module, "focus_pan", lambda: 0.3)
         driver._set_spatial_audio(True)
 
         effects = driver._task_effects()
@@ -882,8 +923,8 @@ class TestSettings:
     ):
         driver.volume = 42
         created = MagicMock()
-        monkeypatch.setattr(driver_module, "create_wave_player", lambda _rate: created)
-        driver._get_or_create_player(12345)
+        monkeypatch.setattr(audio_players, "create_wave_player", lambda _rate: created)
+        driver._player_cache.get(12345)
         created.setVolume.assert_called_once_with(all=0.42)
 
     def test_pitch_round_trips(self, driver):
