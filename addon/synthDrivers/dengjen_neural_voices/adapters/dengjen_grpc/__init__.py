@@ -47,6 +47,7 @@ PROCESS_EXIT_TIMEOUT = 3
 
 STATUS_ILLEGAL_INSTRUCTION = 0xC000001D
 ESPEAK_INIT_FAILURE = "Failed to initialize eSpeak-ng"
+# Only a complete line counts: a half-flushed line can hold a truncated port.
 _LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
 _EXIT_CODE_HINTS = {
     STATUS_ILLEGAL_INSTRUCTION: (
@@ -237,6 +238,8 @@ def _matches_grpc_exe(proc, grpc_server_exe):
 
 
 def _owned_by_this_process(proc):
+    # An in-process NVDA restart keeps the pid but loses globalVars, so our helper is
+    # one we failed to reconnect to; another live NVDA (the secure desktop) owns its own.
     parent = _lookup(proc.parent)
     return parent is not None and parent.pid == os.getpid()
 
@@ -484,6 +487,7 @@ async def _discard_channel():
 
 
 def _open_channel(port):
+    # The helper binds IPv4 loopback only, and its token must not go through a proxy.
     _STATE.channel = grpc.aio.insecure_channel(
         f"127.0.0.1:{port}",
         interceptors=_channel_interceptors(),
@@ -521,6 +525,7 @@ def close_channel():
     loop = aio.ENGINE.event_loop
     if loop is None or not loop.is_running():
         log.debug("Discarding the GRPC channel: its event loop is gone")
+        # A grpc.aio channel closes only on its own running loop; drop the coroutine.
         channel.close().close()
         return
     try:
@@ -713,7 +718,7 @@ async def _replay_voices():
     failures = {}
     for key, voice in dict(_STATE.voices).items():
         try:
-            await _replay_voice(key, voice)
+            await asyncio.wait_for(_replay_voice(key, voice), CALL_TIMEOUT)
         except Exception as exc:
             log.warning(f"Could not restore voice {key}: {exc}")
             _STATE.voices.pop(key, None)
@@ -748,6 +753,8 @@ async def _recover(voice_id):
     """Join the running relaunch or start one, then raise the replay failure of ``voice_id``.
 
     A second relaunch started while one runs would reap the first one's helper.
+    The shield keeps one cancelled caller from cancelling the relaunch the others
+    share, which would leave voices unloaded on the new helper.
     """
     if _STATE.closing:
         raise RuntimeError("the add-on is shutting down")

@@ -58,7 +58,10 @@ def world(tmp_path, monkeypatch):
 
 @pytest.fixture
 def vm(world):
-    return load_module(SOURCE)
+    module = load_module(SOURCE)
+    yield module
+    if module.SERVER_LOG_HANDLE is not None:
+        module.SERVER_LOG_HANDLE.close()
 
 
 @pytest.fixture

@@ -9,7 +9,13 @@ import concurrent.futures
 
 import pytest
 
-from tests.dengjen_grpc.support import Synth, VoiceLoadError, listening, run_synthesize
+from tests.dengjen_grpc.support import (
+    HANG,
+    Synth,
+    VoiceLoadError,
+    listening,
+    run_synthesize,
+)
 from tests.dengjen_grpc.test_rule049_voices import voice_info
 
 KEYS = {"/fake/a.json": "a", "/fake/b.json": "b"}
@@ -122,6 +128,23 @@ def test_rule049_the_restart_wait_grows_with_the_voices_to_replay(
     with pytest.raises(VoiceLoadError):
         ready.load_voice("/fake/a.json")
     assert waits == [vm.STARTUP_TIMEOUT + 2 * vm.CALL_TIMEOUT]
+
+
+def test_rule049_a_replayed_voice_that_never_answers_is_dropped_after_its_deadline(
+    vm, ready, world, monkeypatch
+):
+    engine_that_dies(world)
+    ready.load_voice("/fake/a.json")
+    ready.load_voice("/fake/b.json")
+    kill_engine(world)
+    answer = world.script.unary["LoadVoice"]
+    world.script.unary["LoadVoice"] = lambda request: (
+        HANG if request.kw["path"] == "/fake/a.json" else answer(request)
+    )
+    monkeypatch.setattr(vm, "CALL_TIMEOUT", 0.05)
+    recovery = asyncio.run_coroutine_threadsafe(vm._recover(None), world.engine_loop)
+    recovery.result(timeout=5)
+    assert list(vm._STATE.voices) == ["b"]
 
 
 def test_rule049_overlapping_restarts_share_one_relaunch(vm, ready, world):

@@ -17,7 +17,7 @@ vm() { vmrun -T ws -gu "$user" -gp "$DENGJEN_VM_PASS" "$@" 2> >(grep -v 'AppLoad
 die() { echo "vm-e2e: $*" >&2; exit 2; }
 # Percent of the last 60 s in which some host task waited for a CPU; empty without PSI.
 host_cpu_pressure() { sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/cpu 2>/dev/null || true; }
-runs_latency_tests() { printf '%s\n' "${pytest_args[@]}" | grep -qE 'latency|^tests_contract/?$'; }
+runs_latency_tests() { printf '%s\n' "${pytest_args[@]}" | grep -qE 'latency|^(\./)?tests_contract/?$'; }
 above_limit() { [ -n "$1" ] && awk -v p="$1" -v m="$max_cpu_pressure" 'BEGIN { exit !(p > m) }'; }
 report_cpu_pressure() { echo "vm-e2e: host CPU pressure $1: $(host_cpu_pressure || true)% (limit ${max_cpu_pressure}%)" >&2; }
 

@@ -171,7 +171,8 @@ def _first_chunk_seconds(backend, voice, text):
 @pytest.fixture(scope="session")
 def kokoro_voice(backend, kokoro_config_path, loaded_voice):
     # Kokoro speech slows the engine's first Piper load past the load timeout
-    # (test_kokoro_voice_contract.py pins it), so Piper loads first here.
+    # (test_kokoro_voice_contract.py pins it), so this fixture takes `loaded_voice`,
+    # which loads Piper first.
     voice = backend.load_voice(kokoro_config_path)
     _first_chunk_seconds(backend, voice, "Hello.")
     return voice

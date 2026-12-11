@@ -7,6 +7,8 @@ import pytest
 
 from tests.dengjen_grpc.support import FakeProc, FakeProcess
 
+ERROR_PRIVILEGE_NOT_HELD = 1314
+
 
 @pytest.fixture
 def exe(world):
@@ -43,7 +45,12 @@ def test_rule047_name_match_is_case_insensitive_substring(vm, world, exe):
 
 def test_rule047_exe_match_follows_links_via_samefile(vm, world, exe):
     link = world.tmp / "linked.exe"
-    os.symlink(exe, link)
+    try:
+        os.symlink(exe, link)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != ERROR_PRIVILEGE_NOT_HELD:
+            raise
+        pytest.skip("creating a symbolic link needs Developer Mode on Windows")
     proc = FakeProc(exe=str(link))
     reap(vm, world, exe, proc)
     assert proc.terminated is True
