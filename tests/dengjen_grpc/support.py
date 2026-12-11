@@ -15,7 +15,6 @@ import threading
 import types
 from collections import namedtuple
 from collections.abc import Mapping
-from concurrent.futures import Future
 from pathlib import Path
 
 PKG = "dnv"
@@ -113,7 +112,7 @@ MESSAGE_NAMES = (
 
 
 class Hang:
-    """An RPC that never answers."""
+    """A version check that never answers."""
 
 
 HANG = Hang()
@@ -161,8 +160,6 @@ class FakeService:
         outcome = self.world.script.unary[name]
         if callable(outcome):
             outcome = outcome(request)
-        if isinstance(outcome, Hang):
-            await asyncio.sleep(3600)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -198,7 +195,7 @@ class FakeChannel:
         self.target = target
         self.interceptors = interceptors
         self.options = options
-        self._loop = world.aio.ENGINE.event_loop
+        self._loop = asyncio.get_running_loop()
         self.closed = False
 
     async def close(self):
@@ -391,6 +388,7 @@ class World:
         self.psutil_procs = []
         self.psutil_stubborn = []
         self.psutil_calls = []
+        self.executor_calls = []
         self.psutil_iter_error = None
         self.ja_env_calls = []
         self.atexit_registered = []
@@ -467,20 +465,14 @@ class World:
         def to_future(func):
             @functools.wraps(func)
             def wrapper(*args, **kwargs):
-                future = Future()
-
-                def run():
-                    try:
-                        future.set_result(asyncio.run(func(*args, **kwargs)))
-                    except BaseException as exc:
-                        future.set_exception(exc)
-
-                threading.Thread(target=run, daemon=True).start()
-                return future
+                return asyncio.run_coroutine_threadsafe(
+                    func(*args, **kwargs), world.engine_loop
+                )
 
             return wrapper
 
         async def run_in_executor(func, *args):
+            world.executor_calls.append((func, args))
             return func(*args)
 
         aio.terminate = terminate

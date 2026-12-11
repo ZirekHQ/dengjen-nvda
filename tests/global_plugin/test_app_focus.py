@@ -197,6 +197,16 @@ def test_errors_are_swallowed_and_keep_the_last_app(focused):
     assert settings(focused.synth) == ("amy", 50, 10)
 
 
+def test_a_failed_switch_on_a_reloaded_synth_is_retried_in_the_same_app(focused):
+    go(focused, "code.exe")
+    focused.use_synth(rate=70)
+    focused.profile_manager.lookup_error = RuntimeError("config broken")
+    go(focused, "code.exe")
+    focused.profile_manager.lookup_error = None
+    go(focused, "code.exe")
+    assert settings(focused.synth) == ("bob", 80, 40)
+
+
 def test_a_non_text_app_name_is_swallowed(focused):
     go(focused, None)
     assert focused.log.messages("debug") == [FOCUS_FAILED]

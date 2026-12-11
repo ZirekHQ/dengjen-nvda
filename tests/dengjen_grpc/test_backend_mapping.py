@@ -158,7 +158,7 @@ def test_set_synth_options_passes_all_fields(ready, world):
     world.script.unary["SetSynthesisOptions"] = object()
     ready.set_synth_options(
         "v",
-        speaker=2,
+        speaker="beta",
         length_scale=1.0,
         noise_scale=0.3,
         noise_w=0.4,
@@ -166,7 +166,7 @@ def test_set_synth_options_passes_all_fields(ready, world):
     )
     ((_, request),) = [c for c in world.script.calls if c[0] == "SetSynthesisOptions"]
     assert request.kw["synthesis_options"].kw == {
-        "speaker": 2,
+        "speaker": "beta",
         "length_scale": 1.0,
         "noise_scale": 0.3,
         "noise_w": 0.4,
@@ -177,7 +177,7 @@ def test_set_synth_options_passes_all_fields(ready, world):
 def test_set_synth_options_failure_maps_to_voice_load_error(ready, world):
     world.script.unary["SetSynthesisOptions"] = RuntimeError("rejected")
     with pytest.raises(VoiceLoadError, match="rejected"):
-        ready.set_synth_options("v", speaker=1)
+        ready.set_synth_options("v", speaker="beta")
 
 
 # ---- synthesize / speak

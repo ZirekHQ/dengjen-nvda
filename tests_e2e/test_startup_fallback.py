@@ -28,11 +28,17 @@ def _engine_exe(nvda) -> str:
     )
 
 
+VOICE_FOLDERS = ("piper", "kokoro")
+
+
 def _installed_voice_folders(nvda) -> list[str]:
     return nvda.eval(
-        "(lambda os, d: sorted(os.listdir(d)) if os.path.isdir(d) else [])"
+        "(lambda os, base: sorted(name"
+        f" for kind in {VOICE_FOLDERS!r}"
+        " if os.path.isdir(os.path.join(base, kind))"
+        " for name in os.listdir(os.path.join(base, kind))))"
         "(__import__('os'), __import__('os').path.join("
-        "__import__('globalVars').appArgs.configPath, 'dengjen'))"
+        "__import__('globalVars').appArgs.configPath, 'dengjen', 'voices'))"
     )
 
 

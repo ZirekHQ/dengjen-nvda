@@ -30,6 +30,7 @@ class AppProfileSwitcher:
         if synth is not self._synth:
             self._baseline = {}
             self._synth = synth
+            self._last_app = None
         switched = self._switch(app, synth)
         self._last_app = app if switched else None
 

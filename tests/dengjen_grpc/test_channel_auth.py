@@ -141,8 +141,12 @@ def test_rule046_new_helper_on_the_same_port_rebuilds_channel(vm, world):
 
 def test_rule046_channel_on_another_loop_is_rebuilt(vm, world):
     init(vm)
-    world.channels[0]._loop = asyncio.new_event_loop()
-    init(vm)
+    other = asyncio.new_event_loop()
+    try:
+        world.channels[0]._loop = other
+        init(vm)
+    finally:
+        other.close()
     assert len(world.channels) == 2
     assert world.channels[0].closed is True
 
@@ -150,10 +154,12 @@ def test_rule046_channel_on_another_loop_is_rebuilt(vm, world):
 def test_rule046_channel_whose_loop_is_not_running_is_rebuilt(vm, world):
     init(vm)
     idle = asyncio.new_event_loop()
-    world.aio.ENGINE.event_loop = idle
-    world.channels[0]._loop = idle
-    init(vm)
-    idle.close()
+    try:
+        world.aio.ENGINE.event_loop = idle
+        world.channels[0]._loop = idle
+        init(vm)
+    finally:
+        idle.close()
     assert len(world.channels) == 2
 
 
@@ -183,4 +189,5 @@ def test_rule046_failed_launch_raises_runtime_error(vm, world):
 
 def test_rule046_initialize_reaps_stale_helpers_off_loop_with_exe_path(vm, world):
     init(vm)
+    assert (vm._reap_if_needed, (world.exe,)) in world.executor_calls
     assert world.psutil_calls[0] == ("process_iter", ["name", "exe"])
