@@ -94,8 +94,10 @@ class TestAwaitUncancellable:
             loop.call_soon(pending.cancel)
             await tasks_module._await_uncancellable(pending)
 
+        coroutine = main()
+
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(main())
+            asyncio.run(coroutine)
 
     def test_a_cancelled_caller_waits_for_the_awaitable_to_finish(self):
         async def main():
@@ -190,8 +192,10 @@ class TestEngineLossDuringOptionWrites:
         )
         voice = _SpeakerVoice("Alice", EngineRestartError("helper gone"))
 
+        coroutine = task._apply_temporary_speaker(voice, [])
+
         with pytest.raises(EngineRestartError):
-            asyncio.run(task._apply_temporary_speaker(voice, []))
+            asyncio.run(coroutine)
 
     def test_an_ordinary_error_on_the_temporary_speaker_write_is_absorbed(self, inline):
         task = tasks_module.SpeechTask(
@@ -204,14 +208,18 @@ class TestEngineLossDuringOptionWrites:
     def test_a_lost_engine_on_the_speaker_restore_propagates(self, inline):
         voice = _SpeakerVoice("Alice", EngineRestartError("helper gone"))
 
+        coroutine = tasks_module.SpeechTask._restore_speaker(voice, "Alice")
+
         with pytest.raises(EngineRestartError):
-            asyncio.run(tasks_module.SpeechTask._restore_speaker(voice, "Alice"))
+            asyncio.run(coroutine)
 
     def test_a_lost_engine_on_the_length_scale_restore_propagates(self, inline):
         task = tasks_module.SpeechTask(SimpleNamespace(), _Player("m", []))
 
+        coroutine = task._restore_length_scale(_LengthScaleVoice(), 1.0, 0)
+
         with pytest.raises(EngineRestartError):
-            asyncio.run(task._restore_length_scale(_LengthScaleVoice(), 1.0, 0))
+            asyncio.run(coroutine)
 
 
 class TestSpeechTaskEdges:
