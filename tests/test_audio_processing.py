@@ -229,6 +229,17 @@ class TestLoudnessMemory:
         assert memory.for_voice("bob").gain is not None
         assert memory.for_voice("amy").gain is None
 
+    def test_a_late_write_from_a_replaced_voice_does_not_set_the_new_voices_gain(self):
+        memory = audio_proc.LoudnessMemory()
+        cancelled = AudioStreamProcessor(
+            normalize=True, loudness=memory.for_voice("amy")
+        )
+        memory.for_voice("bob")
+
+        cancelled.process_chunk(QUIET)
+
+        assert memory.for_voice("bob").gain is None
+
     def test_a_processor_without_a_memory_starts_fresh_each_time(self):
         first = AudioStreamProcessor(normalize=True).process_chunk(QUIET)
         second = AudioStreamProcessor(normalize=True).process_chunk(QUIET)

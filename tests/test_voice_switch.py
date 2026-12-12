@@ -272,6 +272,24 @@ class TestVariantSaving:
 
         assert _saved_variant() is None
 
+    def test_a_pending_variant_is_kept_when_the_voice_is_selected_again(self):
+        other = _voice("en_US-bob-medium")
+        other.standard_variant_key = other.key
+        other.fast_variant_key = "en_US-bob+RT-medium"
+        tts = _FakeTTS(
+            [_voice(STANDARD_KEY), _voice(FAST_KEY, default_speaker="Bob"), other]
+        )
+        switch = voice_switch.VoiceSwitch(
+            lambda: tts, lambda: {STANDARD_KEY: None, other.key: None}, _hooks()
+        )
+        switch.install(tts._voices.values())
+        switch.set_variant("fast")
+        switch.set_voice(other.key)
+
+        switch.set_voice(STANDARD_KEY)
+
+        assert tts.voice == FAST_KEY
+
     def test_a_voice_switch_loads_the_saved_variant_and_keeps_it(self):
         hooks = _hooks()
         tts, switch = _loaded_switch(hooks)

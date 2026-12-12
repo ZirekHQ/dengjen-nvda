@@ -75,18 +75,37 @@ class LoudnessMemory:
     """The normalize gain, kept across the speech of one voice.
 
     A gain of None means no chunk has set it. `for_voice` clears the gain when
-    the voice differs from the one that set it, and returns the memory.
+    the voice differs from the last voice passed to it, and returns a view bound to
+    that voice. A write through a view whose voice is no longer current is dropped.
     """
 
     def __init__(self):
         self.gain: float | None = None
         self._voice_key = None
 
-    def for_voice(self, voice_key) -> "LoudnessMemory":
+    def for_voice(self, voice_key) -> "_VoiceLoudness":
         if voice_key != self._voice_key:
             self._voice_key = voice_key
             self.gain = None
-        return self
+        return _VoiceLoudness(self, voice_key)
+
+
+class _VoiceLoudness:
+    def __init__(self, memory: LoudnessMemory, voice_key):
+        self._memory = memory
+        self._voice_key = voice_key
+
+    @property
+    def gain(self) -> float | None:
+        return self._memory.gain
+
+    def for_voice(self, voice_key) -> "_VoiceLoudness":
+        return self._memory.for_voice(voice_key)
+
+    @gain.setter
+    def gain(self, value: float | None):
+        if self._memory._voice_key == self._voice_key:
+            self._memory.gain = value
 
 
 class AudioStreamProcessor:
@@ -125,8 +144,9 @@ class AudioStreamProcessor:
 
         samples = array.array("h", data)
         if self.normalize:
-            self.loudness.gain = _next_gain(self.loudness.gain, samples)
-            samples = _amplified(samples, self.loudness.gain)
+            gain = _next_gain(self.loudness.gain, samples)
+            self.loudness.gain = gain
+            samples = _amplified(samples, gain)
         if self.night_mode:
             samples, self._night_mode_prev = _softened(samples, self._night_mode_prev)
         if self.spatial_audio:

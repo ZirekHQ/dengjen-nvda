@@ -74,6 +74,7 @@ class VoiceSwitch:
         self._speaker_cache = (None, None)
         self.origin = None
         self.selected = None
+        self._pending_variants = {}
 
     def install(self, voices):
         """Index the installed `voices` by key and by standard-variant key."""
@@ -119,6 +120,8 @@ class VoiceSwitch:
         tts.voice = voice_key
         self.origin = origin
         self.selected = value
+        if variant is not None:
+            self._pending_variants[value] = variant
         self._hooks.forget_cached_choices()
         finish = partial(self._finish_switch, value)
         if variant is not None:
@@ -131,11 +134,12 @@ class VoiceSwitch:
 
     def _target_voice_key(self, value):
         standard = self._standard_voice_map[value]
-        variant = (
+        saved = (
             DengjenConfig[value].get("variant", "standard")
             if value in DengjenConfig
             else "standard"
         )
+        variant = self._pending_variants.get(value, saved)
         if variant.lower() == "fast" and standard.fast_variant_key in self._voice_map:
             return standard.fast_variant_key
         return standard.key
@@ -149,6 +153,7 @@ class VoiceSwitch:
 
     def _finish_switch(self, value, variant=None):
         self.origin = None
+        self._pending_variants.pop(value, None)
         self._hooks.forget_cached_choices()
         phrase_cache.clear()
         self._settle_variant(value, variant)
@@ -176,6 +181,7 @@ class VoiceSwitch:
     def _revert_switch(self, value, previous, error):
         previous_key, previous_value = previous
         self.origin = None
+        self._pending_variants.pop(value, None)
         log.exception(f"Failed to load voice `{value}`", exc_info=error)
         tts = self._tts()
         with suppress(VoiceNotFoundError):
