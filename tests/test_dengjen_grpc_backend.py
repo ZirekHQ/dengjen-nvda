@@ -6,6 +6,7 @@ dengjen-tts-grpc.exe) are covered by tests_contract/, not here.
 """
 
 import os
+import threading
 import types
 from concurrent.futures import Future
 
@@ -960,6 +961,7 @@ class TestInitializeReapsBeforeStarting:
         import asyncio
 
         calls = []
+        reap_threads = []
 
         async def _forbidden_run_in_executor(func, *args, **kwargs):
             raise AssertionError("the reap must not use the shared aio executor")
@@ -970,7 +972,10 @@ class TestInitializeReapsBeforeStarting:
         monkeypatch.setattr(
             dengjen_grpc,
             "_reap_if_needed",
-            lambda exe: calls.append(("reap_if_needed", exe)),
+            lambda exe: (
+                calls.append(("reap_if_needed", exe)),
+                reap_threads.append(threading.current_thread()),
+            ),
         )
         monkeypatch.setattr(
             dengjen_grpc,
@@ -983,6 +988,7 @@ class TestInitializeReapsBeforeStarting:
 
         assert [c[0] for c in calls] == ["reap_if_needed", "start"]
         assert calls[0][1].endswith("dengjen-tts-grpc.exe")
+        assert reap_threads != [threading.main_thread()]
 
 
 class TestTerminateBoundedWait:
