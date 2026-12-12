@@ -1,8 +1,8 @@
-version = 5.0.0
-sha256 = f6a68b9510ec0f220bde39502cfbaf6cb12cf856f7686491531952e5ad88c67d
+version = 5.1.0
+sha256 = 4aca517bcb8110698c52e8bc3ba311e22ac475372a4a59fa83ce32670bfe0a7e
 proto = 45d8ce8b388e748fafce8d1a46c47cd804685539f8b109441c1555b97df49f1b
 file = 6095a6af57651648bca64ba177d863d5f13a0f06acbb800140a64e25d9d18a99 NOTICE
-file = f2fe7bb495e1bd312f4550b3d509dbb2a1ccdbca10301049efe48e362f1bc175 dengjen-tts-grpc.exe
-file = f8ea11c35ad21de5b755a95db17d02f55fd97fd8609738b512d286af22a6ef62 libdengjen_stt.dll
+file = 50c406511fb64dde9eaa44ec1d1427b72711dd4c16899d6b009acf5f8df72b71 dengjen-tts-grpc.exe
+file = dc0ee07bbf4f4d7e9d1d96b2d5d597235336ec078fc5d71e77acc5d38bd19c93 libdengjen_stt.dll
 file = 7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25 onnxruntime.dll
 file = 0965a6e4c0254da2beff489cf7a8aaffaf7dc94f90b43b3e66448b8cab4177ea sherpa-onnx-c-api.dll
