@@ -906,16 +906,21 @@ def _recovery_budget():
 # --- TTSBackend adapter (RULE-048, 049) ----------------------------------------
 
 
-def _result(call, error_type, timeout):
+def _result(call, error_type, timeout, keep=()):
     try:
         return call().result(timeout=timeout)
+    except keep:
+        raise
     except Exception as exc:
         raise error_type(str(exc)) from exc
 
 
-def _call(voice_id, call, error_type):
+def _call(voice_id, call, error_type, keep=()):
     return _result(
-        lambda: _call_restarting_once(voice_id, call), error_type, _recovery_budget()
+        lambda: _call_restarting_once(voice_id, call),
+        error_type,
+        _recovery_budget(),
+        keep,
     )
 
 
@@ -961,6 +966,7 @@ class DengjenGrpcBackend:
             backend_voice_id,
             lambda: get_synth_options(backend_voice_id),
             VoiceLoadError,
+            EngineRestartError,
         )
         return _to_synth_options(options)
 
@@ -969,6 +975,7 @@ class DengjenGrpcBackend:
             backend_voice_id,
             lambda: set_synth_options(backend_voice_id, **kwargs),
             VoiceLoadError,
+            EngineRestartError,
         )
         _remember_options(backend_voice_id, kwargs)
 

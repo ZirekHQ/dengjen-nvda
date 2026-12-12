@@ -8,6 +8,7 @@ import pytest
 from tests.dengjen_grpc.support import (
     HANG,
     BackendUnavailableError,
+    EngineRestartError,
     Synth,
     SynthesisError,
     SynthOptions,
@@ -118,6 +119,22 @@ def test_option_read_failing_after_the_restart_is_raised(ready, world):
         ready.get_synth_options("fake-voice")
     assert len(world.popen.instances) == 2
     assert names(world).count("GetSynthesisOptions") == 2
+
+
+def test_option_read_when_no_helper_can_start_raises_the_restart_error(ready, world):
+    crash(world)
+    world.popen.error = OSError("spawn failed")
+    world.script.unary["GetSynthesisOptions"] = RuntimeError("Connection refused")
+    with pytest.raises(EngineRestartError, match="Failed to start"):
+        ready.get_synth_options("fake-voice")
+
+
+def test_option_write_when_no_helper_can_start_raises_the_restart_error(ready, world):
+    crash(world)
+    world.popen.error = OSError("spawn failed")
+    world.script.unary["SetSynthesisOptions"] = RuntimeError("Connection refused")
+    with pytest.raises(EngineRestartError, match="Failed to start"):
+        ready.set_synth_options("fake-voice", speaker="s1")
 
 
 def test_option_read_returns_the_mapped_options_after_a_restart(ready, world):
