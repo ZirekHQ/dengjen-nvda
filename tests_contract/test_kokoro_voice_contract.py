@@ -142,11 +142,6 @@ def unused_piper_voice(tmp_path_factory):
     return str(voice_dir / f"{PIPER_VOICE_KEY}.onnx.json")
 
 
-@pytest.mark.xfail(
-    reason="ZirekHQ/dengjen#716: a Piper load after Kokoro speech takes about "
-    "10.5 s, past the adapter's 10 s load timeout; how slow depends on the machine",
-    strict=False,
-)
 def test_a_piper_voice_loads_after_a_kokoro_voice_has_spoken(
     backend, loaded_voice, unused_piper_voice
 ):
