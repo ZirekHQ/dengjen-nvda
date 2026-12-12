@@ -88,9 +88,9 @@ class _EngineState:
     """Sole owner of the helper process and its channel (RULE-043, 046, 050).
 
     ``generation`` counts the helpers this add-on has published, each once its
-    port is known. ``shutdowns``
-    counts shutdowns; a launch publishes its helper only if none happened since
-    it began. ``lock`` makes shutdown and publishing mutually exclusive.
+    port is known. ``shutdowns`` counts shutdowns; a launch publishes its helper
+    only if none happened since it began. ``lock`` makes shutdown and publishing
+    mutually exclusive.
     """
 
     process: subprocess.Popen | None = None
