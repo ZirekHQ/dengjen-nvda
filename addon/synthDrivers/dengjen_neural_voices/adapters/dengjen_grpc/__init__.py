@@ -557,7 +557,11 @@ async def _initialize():
 
 
 async def _ensure_engine():
-    await aio.run_in_executor(_reap_if_needed, _server_exe())
+    # The loop's default pool, not the aio executor: a blocked option read can hold
+    # that executor's only worker while it waits for this recovery.
+    await asyncio.get_running_loop().run_in_executor(
+        None, _reap_if_needed, _server_exe()
+    )
     if not start_grpc_server():
         raise RuntimeError("Failed to start the Dengjen GRPC server")
     if _channel_is_current(_STATE.port):

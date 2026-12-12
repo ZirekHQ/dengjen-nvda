@@ -189,5 +189,5 @@ def test_rule046_failed_launch_raises_runtime_error(vm, world):
 
 def test_rule046_initialize_reaps_stale_helpers_off_loop_with_exe_path(vm, world):
     init(vm)
-    assert (vm._reap_if_needed, (world.exe,)) in world.executor_calls
+    assert (vm._reap_if_needed, (world.exe,)) not in world.executor_calls
     assert world.psutil_calls[0] == ("process_iter", ["name", "exe"])

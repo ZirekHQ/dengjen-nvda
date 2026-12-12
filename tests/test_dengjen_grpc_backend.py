@@ -951,23 +951,22 @@ class TestStartGrpcServerPassesTheJapaneseDictionary:
 
 
 class TestInitializeReapsBeforeStarting:
-    """initialize() runs _reap_if_needed() off the aio loop thread via
-    aio.run_in_executor(), ahead of start_grpc_server() -- the reap's
-    system-wide psutil scan must never block queued gRPC calls on that
-    thread the way this module's blocking startup I/O already does, which
-    is why it (unlike start_grpc_server() itself) goes through the
-    executor instead of running inline."""
+    """initialize() runs _reap_if_needed() off the aio loop thread, ahead of
+    start_grpc_server(). The reap's system-wide psutil scan runs on the loop's
+    default pool, never the shared aio executor, whose only worker a blocked
+    option read can hold while it waits for this recovery."""
 
-    def test_reaps_via_the_executor_before_starting_the_server(self, monkeypatch):
+    def test_reaps_off_the_aio_executor_before_starting_the_server(self, monkeypatch):
         import asyncio
 
         calls = []
 
-        async def _fake_run_in_executor(func, *args, **kwargs):
-            calls.append(("reap", func, args))
-            return func(*args, **kwargs)
+        async def _forbidden_run_in_executor(func, *args, **kwargs):
+            raise AssertionError("the reap must not use the shared aio executor")
 
-        monkeypatch.setattr(dengjen_grpc.aio, "run_in_executor", _fake_run_in_executor)
+        monkeypatch.setattr(
+            dengjen_grpc.aio, "run_in_executor", _forbidden_run_in_executor
+        )
         monkeypatch.setattr(
             dengjen_grpc,
             "_reap_if_needed",
@@ -982,8 +981,8 @@ class TestInitializeReapsBeforeStarting:
         with pytest.raises(RuntimeError):
             asyncio.run(dengjen_grpc.initialize())
 
-        assert [c[0] for c in calls] == ["reap", "reap_if_needed", "start"]
-        assert calls[1][1].endswith("dengjen-tts-grpc.exe")
+        assert [c[0] for c in calls] == ["reap_if_needed", "start"]
+        assert calls[0][1].endswith("dengjen-tts-grpc.exe")
 
 
 class TestTerminateBoundedWait:
