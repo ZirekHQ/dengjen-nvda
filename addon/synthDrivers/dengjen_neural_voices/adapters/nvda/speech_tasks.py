@@ -210,6 +210,8 @@ class SpeechTask:
                 try:
                     voice.length_scale = target
                     return True
+                except EngineRestartError:
+                    raise
                 except Exception:
                     log.warning(
                         "Failed restoring voice length_scale after task override",
@@ -231,6 +233,8 @@ class SpeechTask:
                 return speaker, True
             try:
                 voice.speaker = self.speaker
+            except EngineRestartError:
+                raise
             except Exception:
                 log.debug("Failed setting task speaker", exc_info=True)
                 return speaker, False
@@ -244,6 +248,8 @@ class SpeechTask:
         def _set_spk():
             try:
                 voice.speaker = orig
+            except EngineRestartError:
+                raise
             except Exception:
                 log.warning(
                     "Failed restoring voice speaker after task override",

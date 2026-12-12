@@ -76,24 +76,27 @@ class LoudnessMemory:
 
     A gain of None means no chunk has set it. `for_voice` clears the gain when
     the voice differs from the last voice passed to it, and returns a view bound to
-    that voice. A write through a view whose voice is no longer current is dropped.
+    a run of consecutive `for_voice` calls with the same voice. A write through a
+    view from an earlier run is dropped, even when that voice is current again.
     """
 
     def __init__(self):
         self.gain: float | None = None
         self._voice_key = None
+        self._generation = 0
 
     def for_voice(self, voice_key) -> "_VoiceLoudness":
         if voice_key != self._voice_key:
             self._voice_key = voice_key
+            self._generation += 1
             self.gain = None
-        return _VoiceLoudness(self, voice_key)
+        return _VoiceLoudness(self, self._generation)
 
 
 class _VoiceLoudness:
-    def __init__(self, memory: LoudnessMemory, voice_key):
+    def __init__(self, memory: LoudnessMemory, generation: int):
         self._memory = memory
-        self._voice_key = voice_key
+        self._generation = generation
 
     @property
     def gain(self) -> float | None:
@@ -104,7 +107,7 @@ class _VoiceLoudness:
 
     @gain.setter
     def gain(self, value: float | None):
-        if self._memory._voice_key == self._voice_key:
+        if self._memory._generation == self._generation:
             self._memory.gain = value
 
 

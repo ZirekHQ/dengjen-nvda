@@ -153,10 +153,10 @@ class VoiceSwitch:
 
     def _finish_switch(self, value, variant=None):
         self.origin = None
-        self._pending_variants.pop(value, None)
+        pending = self._pending_variants.pop(value, None)
         self._hooks.forget_cached_choices()
         phrase_cache.clear()
-        self._settle_variant(value, variant)
+        self._settle_variant(value, variant if variant is not None else pending)
         self._apply_voice_speaker(value)
         self._hooks.refresh_gui()
         self._hooks.on_voice_ready()

@@ -240,6 +240,16 @@ class TestLoudnessMemory:
 
         assert memory.for_voice("bob").gain is None
 
+    def test_a_late_write_from_an_earlier_session_of_the_same_voice_is_dropped(self):
+        memory = audio_proc.LoudnessMemory()
+        earlier = AudioStreamProcessor(normalize=True, loudness=memory.for_voice("amy"))
+        memory.for_voice("bob")
+        memory.for_voice("amy")
+
+        earlier.process_chunk(QUIET)
+
+        assert memory.for_voice("amy").gain is None
+
     def test_a_processor_without_a_memory_starts_fresh_each_time(self):
         first = AudioStreamProcessor(normalize=True).process_chunk(QUIET)
         second = AudioStreamProcessor(normalize=True).process_chunk(QUIET)

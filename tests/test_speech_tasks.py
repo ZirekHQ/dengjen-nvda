@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from dengjen_neural_voices.adapters.nvda import speech_tasks as tasks_module
 from dengjen_neural_voices.domain.audio_processing import LoudnessMemory
+from dengjen_neural_voices.ports.tts_backend import EngineRestartError
 from logHandler import log
 
 
@@ -159,6 +160,58 @@ class TestLoudnessProcessor:
         self._task("amy", memory)._create_processor().process_chunk(self._loud_chunk())
 
         assert self._task("bob", memory)._create_processor().loudness.gain is None
+
+
+class _SpeakerVoice:
+    def __init__(self, speaker, error):
+        self._speaker = speaker
+        self._error = error
+
+    @property
+    def speaker(self):
+        return self._speaker
+
+    @speaker.setter
+    def speaker(self, _value):
+        raise self._error
+
+
+class _LengthScaleVoice:
+    def __setattr__(self, name, value):
+        if name == "length_scale":
+            raise EngineRestartError("helper gone")
+        super().__setattr__(name, value)
+
+
+class TestEngineLossDuringOptionWrites:
+    def test_a_lost_engine_on_the_temporary_speaker_write_propagates(self, inline):
+        task = tasks_module.SpeechTask(
+            SimpleNamespace(), _Player("m", []), speaker="Bob"
+        )
+        voice = _SpeakerVoice("Alice", EngineRestartError("helper gone"))
+
+        with pytest.raises(EngineRestartError):
+            asyncio.run(task._apply_temporary_speaker(voice, []))
+
+    def test_an_ordinary_error_on_the_temporary_speaker_write_is_absorbed(self, inline):
+        task = tasks_module.SpeechTask(
+            SimpleNamespace(), _Player("m", []), speaker="Bob"
+        )
+        voice = _SpeakerVoice("Alice", ValueError("bad speaker"))
+
+        assert asyncio.run(task._apply_temporary_speaker(voice, [])) == ("Bob", False)
+
+    def test_a_lost_engine_on_the_speaker_restore_propagates(self, inline):
+        voice = _SpeakerVoice("Alice", EngineRestartError("helper gone"))
+
+        with pytest.raises(EngineRestartError):
+            asyncio.run(tasks_module.SpeechTask._restore_speaker(voice, "Alice"))
+
+    def test_a_lost_engine_on_the_length_scale_restore_propagates(self, inline):
+        task = tasks_module.SpeechTask(SimpleNamespace(), _Player("m", []))
+
+        with pytest.raises(EngineRestartError):
+            asyncio.run(task._restore_length_scale(_LengthScaleVoice(), 1.0, 0))
 
 
 class TestSpeechTaskEdges:
