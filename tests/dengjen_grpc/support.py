@@ -75,6 +75,10 @@ class SynthesisError(BackendError):
     pass
 
 
+class EngineRestartError(SynthesisError):
+    pass
+
+
 # ------------------------------------------------------------------ protobuf messages
 
 
@@ -122,6 +126,7 @@ HANG = Hang()
 class Synth:
     chunks: list = dataclasses.field(default_factory=list)
     error: Exception | None = None
+    gate: asyncio.Event | None = None
 
 
 class Script:
@@ -160,6 +165,8 @@ class FakeService:
         outcome = self.world.script.unary[name]
         if callable(outcome):
             outcome = outcome(request)
+        if asyncio.iscoroutine(outcome):
+            outcome = await outcome
         if isinstance(outcome, Hang):
             await asyncio.sleep(3600)
         if isinstance(outcome, Exception):
@@ -181,6 +188,8 @@ class FakeService:
         outcome = script.take(script.synth)
         for chunk in outcome.chunks:
             yield types.SimpleNamespace(audio_bytes=chunk)
+        if outcome.gate is not None:
+            await outcome.gate.wait()
         if outcome.error is not None:
             raise outcome.error
 
@@ -286,6 +295,7 @@ class FakePopen:
         self.instances = []
         self.scripts = [listening(DEFAULT_PORT)]
         self.error = None
+        self.on_spawn = None
 
     def __call__(self, *args, **kwargs):
         if self.error is not None:
@@ -297,6 +307,8 @@ class FakePopen:
         stdout.write(script)
         stdout.flush()
         self.instances.append(process)
+        if self.on_spawn is not None:
+            self.on_spawn(process)
         return process
 
 
@@ -505,6 +517,7 @@ class World:
             BackendUnavailableError,
             VoiceLoadError,
             SynthesisError,
+            EngineRestartError,
         ):
             setattr(backend_port, cls.__name__, cls)
         ports = module(f"{PKG}.ports")

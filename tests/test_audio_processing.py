@@ -59,14 +59,14 @@ def test_normalization_gain_continuity():
     loud_pcm = _make_sine_pcm(100, amp=20000)
     out1 = proc.process_chunk(loud_pcm)
     assert len(out1) == len(loud_pcm)
-    gain1 = proc._norm_gain
+    gain1 = proc.loudness.gain
     assert gain1 is not None
 
     # Next chunk with lower volume should smoothly adapt running gain rather than jumping
     quiet_pcm = _make_sine_pcm(100, amp=2000)
     out2 = proc.process_chunk(quiet_pcm)
     assert len(out2) == len(quiet_pcm)
-    gain2 = proc._norm_gain
+    gain2 = proc.loudness.gain
     assert gain2 is not None
     # Gain should have increased smoothly
     assert gain2 > gain1
@@ -120,6 +120,64 @@ def test_spatial_audio_stereo_panning():
     assert max(map(abs, r_left)) == 0
 
 
+def _samples(pcm):
+    return array.array("h", pcm)
+
+
+def test_volume_scales_every_sample():
+    out = AudioStreamProcessor(volume=50).process_chunk(_make_sine_pcm(amp=10000))
+
+    assert set(_samples(out)) == {5000, -5000}
+
+
+def test_volume_below_full_never_clips_a_loud_sample():
+    loud = array.array("h", [32767, -32768, 32767, -32768]).tobytes()
+
+    out = AudioStreamProcessor(volume=99).process_chunk(loud)
+
+    assert list(_samples(out)) == [32439, -32440, 32439, -32440]
+
+
+def test_full_volume_leaves_a_loud_sample_untouched():
+    loud = array.array("h", [32767, -32768]).tobytes()
+
+    assert AudioStreamProcessor(volume=100).process_chunk(loud) == loud
+
+
+def test_volume_zero_is_silence():
+    out = AudioStreamProcessor(volume=0).process_chunk(_make_sine_pcm())
+
+    assert set(_samples(out)) == {0}
+
+
+def test_full_volume_and_no_volume_leave_the_audio_unchanged():
+    pcm = _make_sine_pcm()
+
+    assert AudioStreamProcessor(volume=100).process_chunk(pcm) == pcm
+    assert AudioStreamProcessor(volume=None).process_chunk(pcm) == pcm
+
+
+def test_volume_is_applied_after_normalisation():
+    quiet = _make_sine_pcm(num_samples=400, amp=500)
+    normalised = _samples(AudioStreamProcessor(normalize=True).process_chunk(quiet))
+
+    out = _samples(AudioStreamProcessor(normalize=True, volume=50).process_chunk(quiet))
+
+    assert max(map(abs, normalised)) > 500 * 2
+    assert list(out) == [int(s * 0.5) for s in normalised]
+
+
+def test_volume_scales_both_stereo_channels():
+    out = AudioStreamProcessor(spatial_audio=True, pan=0.0, volume=50).process_chunk(
+        _make_sine_pcm(amp=10000)
+    )
+    full = AudioStreamProcessor(spatial_audio=True, pan=0.0).process_chunk(
+        _make_sine_pcm(amp=10000)
+    )
+
+    assert list(_samples(out)) == [int(s * 0.5) for s in _samples(full)]
+
+
 def test_flush_resets_remainder():
     proc = AudioStreamProcessor()
     proc.process_chunk(b"\x01")  # sub-sample stored in remainder
@@ -127,3 +185,73 @@ def test_flush_resets_remainder():
     flushed = proc.flush()
     assert flushed == b""
     assert proc._remainder == b""
+
+
+QUIET = _make_sine_pcm(200, amp=600)
+LOUD = _make_sine_pcm(200, amp=12000)
+
+
+class TestLoudnessMemory:
+    def test_processors_sharing_a_memory_keep_the_gain_between_them(self):
+        memory = audio_proc.LoudnessMemory()
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(QUIET)
+
+        shared = AudioStreamProcessor(normalize=True, loudness=memory)
+        fresh = AudioStreamProcessor(normalize=True)
+
+        assert shared.process_chunk(LOUD) != fresh.process_chunk(LOUD)
+
+    def test_the_kept_gain_moves_toward_each_new_chunk(self):
+        memory = audio_proc.LoudnessMemory()
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(QUIET)
+        quiet_gain = memory.gain
+
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(LOUD)
+
+        assert 1.0 < memory.gain < quiet_gain
+
+    def test_a_new_voice_starts_without_a_gain(self):
+        memory = audio_proc.LoudnessMemory()
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(QUIET)
+
+        assert memory.for_voice("other").gain is None
+
+    def test_the_same_voice_keeps_its_gain(self):
+        memory = audio_proc.LoudnessMemory().for_voice("amy")
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(QUIET)
+
+        assert memory.for_voice("amy").gain is not None
+
+    def test_a_voice_change_is_remembered_so_the_new_voice_keeps_its_gain(self):
+        memory = audio_proc.LoudnessMemory().for_voice("amy").for_voice("bob")
+        AudioStreamProcessor(normalize=True, loudness=memory).process_chunk(QUIET)
+
+        assert memory.for_voice("bob").gain is not None
+        assert memory.for_voice("amy").gain is None
+
+    def test_a_late_write_from_a_replaced_voice_does_not_set_the_new_voices_gain(self):
+        memory = audio_proc.LoudnessMemory()
+        cancelled = AudioStreamProcessor(
+            normalize=True, loudness=memory.for_voice("amy")
+        )
+        memory.for_voice("bob")
+
+        cancelled.process_chunk(QUIET)
+
+        assert memory.for_voice("bob").gain is None
+
+    def test_a_late_write_from_an_earlier_session_of_the_same_voice_is_dropped(self):
+        memory = audio_proc.LoudnessMemory()
+        earlier = AudioStreamProcessor(normalize=True, loudness=memory.for_voice("amy"))
+        memory.for_voice("bob")
+        memory.for_voice("amy")
+
+        earlier.process_chunk(QUIET)
+
+        assert memory.for_voice("amy").gain is None
+
+    def test_a_processor_without_a_memory_starts_fresh_each_time(self):
+        first = AudioStreamProcessor(normalize=True).process_chunk(QUIET)
+        second = AudioStreamProcessor(normalize=True).process_chunk(QUIET)
+
+        assert first == second

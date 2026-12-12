@@ -7,6 +7,7 @@ voice here is constructed against a FakeTTSBackend.
 
 import threading
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from dengjen_neural_voices.const import (
@@ -776,6 +777,19 @@ class TestSpeechOptionsDoesNotBlock:
         options = SpeechOptions(voice=voice)
 
         assert options.voice is voice
+
+
+class TestEngineVolume:
+    def test_the_engine_always_renders_at_full_volume(self):
+        voice = MagicMock()
+        options = SpeechOptions.__new__(SpeechOptions)
+        options.voice = voice
+        options.rate, options.volume, options.pitch = 60, 30, 70
+        options.sentence_silence_ms = 200
+
+        options.speak_text("hello")
+
+        voice.synthesize.assert_called_once_with("hello", 60, None, 70, 200)
 
 
 class TestVoiceForLanguage:
