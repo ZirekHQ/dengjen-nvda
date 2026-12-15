@@ -14,15 +14,17 @@
 - **Release Workflow**: Stable releases go through the `Prepare release` PR (`prepare-release.yaml`); merging it tags `vMAJOR.MINOR.PATCH` from `main`. Only `-beta.N` tags are pushed manually: `git tag -a vMAJOR.MINOR.PATCH-beta.N -m "..."`. CI builds on Ubuntu, executes Windows tests, and drafts release artifacts.
 
 # Git & Contribution Conventions
-- **Branches**: `fix/<slug>`, `feat/<slug>`, `chore/<slug>`.
+- **Branches**: `<type>/<issue>_<snake_case_description>` (for example `fix/12_synth_reset`), or `<type>/NO_ISSUE_<description>` when no issue exists.
 - **Commits**: Short imperative subject line, blank line, body explaining *why*, and relevant issue references.
-- **PR Titles**: Conventional Commits style (`fix:`, `feat:`, `chore:`, `docs:`).
+- **PR Titles**: Conventional Commits style (`fix:`, `feat:`, `chore:`, `docs:`), ending in the issue id (`(#12)`) or `NO_ISSUE`.
+- **Pre-existing issues**: Keep them out of the change; file an issue instead.
 - **Scope**: Keep PRs small, with one purpose each. Before starting a feature over about 500 lines, or one that spans the synth driver, the global plugin and the domain layer, open an issue and wait for a reply. If a change grows past that while you work, stop, split it into separate PRs, and open an issue for the larger plan.
 - **Tests**: A new module needs tests under `tests/` (see `.github/CONTRIBUTING.md`, "Adding tests for a new module"). Run `ruff check .`, `ruff format --check .` and `pytest` before pushing.
 - **CI**: SonarCloud scans a fork PR automatically after `Sonar fork coverage` succeeds (`sonar-fork-scan.yaml`); a maintainer's `/sonar` comment re-runs it; the gate needs 80% coverage on new code and cognitive complexity of at most 15 per function. CodeRabbit comments are advisory.
 - **Process details**: `.github/CONTRIBUTING.md` is the full contributor guide; this file does not repeat it.
 
 # Testing Rules & Mocking Guardrails
+- Never edit a test to make it pass; fix the code.
 - **CRITICAL**: Never stub a base class with `MagicMock()` (subclassing a mock makes class bodies no-ops). Stub NVDA base classes as plain empty classes.
 - **Test Matrix**:
   - `pytest` (`tests/`): Unit/stub suite. Runs on Linux and Windows.
