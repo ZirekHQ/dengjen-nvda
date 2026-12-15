@@ -14,7 +14,7 @@
 - **Release Workflow**: Stable releases go through the `Prepare release` PR (`prepare-release.yaml`); merging it tags `vMAJOR.MINOR.PATCH` from `main`. Only `-beta.N` tags are pushed manually: `git tag -a vMAJOR.MINOR.PATCH-beta.N -m "..."`. CI builds on Ubuntu, executes Windows tests, and drafts release artifacts.
 
 # Git & Contribution Conventions
-- **Branches**: `<type>/<issue>_<snake_case_description>` (for example `fix/12_synth_reset`), or `<type>/NO_ISSUE_<description>` when no issue exists.
+- **Branches**: `<type>/<issue>_<snake_case_description>` (`<issue>` is the bare number, for example `fix/12_synth_reset`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
 - **Commits**: Short imperative subject line, blank line, body explaining *why*, and relevant issue references.
 - **PR Titles**: Conventional Commits style (`fix:`, `feat:`, `chore:`, `docs:`), ending in the issue id (`(#12)`) or `NO_ISSUE`.
 - **Pre-existing issues**: Keep them out of the change; file an issue instead.
