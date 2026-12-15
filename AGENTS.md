@@ -17,7 +17,7 @@
 - **Branches**: `<type>/<issue>_<snake_case_description>` (`<issue>` is the bare number, for example `fix/12_synth_reset`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
 - **Commits**: Short imperative subject line, blank line, body explaining *why*, and relevant issue references.
 - **PR Titles**: Conventional Commits style (`fix:`, `feat:`, `chore:`, `docs:`), ending in the issue id (`(#12)`) or `NO_ISSUE`.
-- **Pre-existing issues**: Keep them out of the change; file an issue instead.
+- **Pre-existing issues**: Keep those unrelated to the assigned issue out of the change; file an issue for them instead.
 - **Scope**: Keep PRs small, with one purpose each. Before starting a feature over about 500 lines, or one that spans the synth driver, the global plugin and the domain layer, open an issue and wait for a reply. If a change grows past that while you work, stop, split it into separate PRs, and open an issue for the larger plan.
 - **Tests**: A new module needs tests under `tests/` (see `.github/CONTRIBUTING.md`, "Adding tests for a new module"). Run `ruff check .`, `ruff format --check .` and `pytest` before pushing.
 - **CI**: SonarCloud scans a fork PR automatically after `Sonar fork coverage` succeeds (`sonar-fork-scan.yaml`); a maintainer's `/sonar` comment re-runs it; the gate needs 80% coverage on new code and cognitive complexity of at most 15 per function. CodeRabbit comments are advisory.
