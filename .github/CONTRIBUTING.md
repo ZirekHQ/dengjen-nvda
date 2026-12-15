@@ -149,8 +149,8 @@ The add-on's structure changes over time, and a branch that falls behind `main` 
 Conventions used in this project:
 
 - **Commit messages**: short imperative subject, blank line, then a body that explains *why*. Reference the relevant issue or upstream report (e.g. "Closes #5", "mirrored from upstream sonata-nvda#30").
-- **PR titles**: same conventional-commits style as the lead commit (`fix:`, `feat:`, `chore:`, `docs:`).
-- **Branch naming**: `fix/<short-slug>`, `feat/<short-slug>`, `chore/<short-slug>`.
+- **PR titles**: same conventional-commits style as the lead commit (`fix:`, `feat:`, `chore:`, `docs:`), ending in the issue id (`(#12)`) or `NO_ISSUE`.
+- **Branch naming**: `<type>/<issue>_<snake_case_description>` (e.g. `fix/12_synth_reset`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
 
 ## Cutting a release
 
