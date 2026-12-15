@@ -120,7 +120,7 @@ jobs:
     needs: [resolve, build-and-release]
     if: ${{ !cancelled() && inputs.dry_run != true && needs.build-and-release.result == 'success' }}
     permissions: {}
-    uses: ZirekHQ/.github/.github/workflows/announce-release.yaml@8852cfca1b7325b06584b4dbe54b728565f6a387 # v1.4.2
+    uses: ZirekHQ/.github/.github/workflows/announce-release.yaml@89cdbc5979a4cff29ca5dac35a5d6ec1c5373ab9 # v1.5.0
     with:
       tag: v${{ needs.resolve.outputs.version }}
     secrets:
