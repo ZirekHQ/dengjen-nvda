@@ -200,3 +200,7 @@ prerelease labels like `-rc.N` or `-alpha.N`. The `-beta.N` portion stays in the
 Historical tags `v3.2-beta.1` through `v3.2-beta.4` used a non-standard two-part scheme (no `.0`
 patch component). They're left as-is — already published, already linked — but new tags use the
 standard form so the previous-tag lookup can anchor against them correctly.
+
+## Org rules
+
+Every ZirekHQ repository follows the [org rules](https://github.com/ZirekHQ/.github/blob/main/AGENTS.md): nothing derived from eSpeak NG outside espeak-ng-oxide, pronunciation rules and word lists in eDeng, a named source and licence for every language data file, and one owning repository per feature. The [decision records](https://github.com/ZirekHQ/.github/blob/main/docs/decisions/README.md) explain why.

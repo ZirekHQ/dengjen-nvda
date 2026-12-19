@@ -1,0 +1,17 @@
+name: Org policy
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+permissions: {}
+
+jobs:
+  org-policy:
+    permissions:
+      contents: read
+    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@0e14de3636a52fbdcb62b7948e545259cd84b5c9 # main
+    with:
+      check-crates: false
