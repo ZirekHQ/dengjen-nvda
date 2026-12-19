@@ -20,6 +20,6 @@ Closes #<!-- issue number, or remove this line if no issue -->.
 
 <!-- See https://github.com/ZirekHQ/.github/blob/main/AGENTS.md. Tick each box, or say why it does not apply. -->
 
-- [ ] Adds nothing derived from eSpeak NG (code, data files, rules or recorded output), or this is espeak-ng-oxide.
+- [ ] Adds nothing derived from eSpeak NG (code, data files, rules or recorded output), or it only touches espeak-ng-oxide or the current Kurmanji data in eDeng's `edeng-kmr`.
 - [ ] Any new language data names its source and licence.
-- [ ] Changes the owning repository for this feature (see `docs/architecture.md` in ZirekHQ/.github).
+- [ ] Makes this change in the repository that owns the feature (see `docs/architecture.md` in ZirekHQ/.github).

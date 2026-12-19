@@ -12,6 +12,6 @@ jobs:
   org-policy:
     permissions:
       contents: read
-    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@0e14de3636a52fbdcb62b7948e545259cd84b5c9 # main
+    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@0e14de3636a52fbdcb62b7948e545259cd84b5c9 # ZirekHQ/.github#49 merge; bump by hand
     with:
       check-crates: false
