@@ -92,10 +92,10 @@ The install directory's `config.json` (`build_kokoro_config()` in
 * `sample_rate` (`24000`)
 * `voices` -- the list of the 54 preset names
 
-This is the file `dengjen-tts`'s Rust Kokoro model loader reads; its
+This is the file `dengjen`'s Rust Kokoro model loader reads; its
 shape and the voice-embedding byte layout are verified against
 `crates/dengjen/models/kokoro/src/{config,voice_style}.rs` in the
-`zirekhq/dengjen-tts` repo, and any schema change needs to stay in sync
+`ZirekHQ/dengjen` repo, and any schema change needs to stay in sync
 with that loader. Presets are selected after install through NVDA's
 existing multi-speaker `Speaker` setting, not through a separate download
 per preset.
