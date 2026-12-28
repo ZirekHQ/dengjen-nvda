@@ -1,6 +1,7 @@
 """Docker container that runs the disposable Windows guest."""
 
 import subprocess
+import time
 from enum import StrEnum
 
 from scripts.winvm.manifest import Manifest, WinvmError
@@ -9,7 +10,7 @@ from scripts.winvm.store import Store
 NAME = "dengjen-winvm"
 LABEL = "dengjen-winvm=test-guest"
 MODE_LABEL = "dengjen-winvm.mode"
-SHUTDOWN_S = 150
+POLL_S = 1.0
 
 
 class Mode(StrEnum):
@@ -38,14 +39,7 @@ def run_args(manifest: Manifest, store: Store, mode: Mode, install: bool) -> lis
         "--label",
         f"{MODE_LABEL}={mode}",
     ]
-    args += [
-        "--restart",
-        "no",
-        "--device",
-        "/dev/kvm",
-        "--stop-timeout",
-        str(SHUTDOWN_S),
-    ]
+    args += ["--restart", "no", "--device", "/dev/kvm"]
     args += ["-p", "127.0.0.1:8006:8006"]
     for name, value in settings.items():
         args += ["-e", f"{name}={value}"]
@@ -96,9 +90,26 @@ def kill() -> None:
         _run(["docker", "rm", "-f", *containers])
 
 
-def stop_cleanly() -> None:
-    _run(["docker", "stop", "-t", str(SHUTDOWN_S), NAME])
+def await_power_off(timeout_s: float) -> None:
+    """Wait until Windows shut itself down, which a forced stop cannot imitate."""
+    deadline = time.monotonic() + timeout_s
+    state, code = _state()
+    while state == "running":
+        if time.monotonic() > deadline:
+            raise WinvmError(f"the guest did not power off within {timeout_s:.0f} s")
+        time.sleep(min(POLL_S, timeout_s))
+        state, code = _state()
+    if code != "0":
+        raise WinvmError(
+            f"the guest did not shut down cleanly (container {state} with code {code})"
+        )
     _run(["docker", "rm", NAME])
+
+
+def _state() -> list[str]:
+    return _run(
+        ["docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", NAME]
+    ).split()
 
 
 def _run(argv: list[str]) -> str:

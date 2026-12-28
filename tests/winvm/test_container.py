@@ -7,11 +7,11 @@ import pytest
 from scripts.winvm import container
 from scripts.winvm.container import (
     Mode,
+    await_power_off,
     kill,
     run_args,
     running_mode,
     start,
-    stop_cleanly,
 )
 from scripts.winvm.manifest import WinvmError, load
 from scripts.winvm.store import Store
@@ -125,13 +125,24 @@ def test_kill_without_a_container_removes_nothing(docker):
     assert [call[0] for call in docker[0]] == ["ps"]
 
 
-def test_clean_stop_gives_windows_time_and_removes_the_container(docker):
-    stop_cleanly()
+def test_power_off_with_code_zero_removes_the_container(docker):
+    docker[1]["inspect"] = (0, "exited 0\n", "")
 
-    assert docker[0] == [
-        ["stop", "-t", "150", "dengjen-winvm"],
-        ["rm", "dengjen-winvm"],
-    ]
+    await_power_off(1)
+
+    assert docker[0][-1] == ["rm", "dengjen-winvm"]
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [("exited 143\n", "143"), ("running 0\n", "power off")],
+    ids=["forced", "still-running"],
+)
+def test_guest_that_did_not_power_off_by_itself_is_a_failure(docker, state, reason):
+    docker[1]["inspect"] = (0, state, "")
+
+    with pytest.raises(WinvmError, match=reason):
+        await_power_off(0.05)
 
 
 def test_docker_failure_carries_its_reason(docker):

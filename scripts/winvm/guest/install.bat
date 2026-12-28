@@ -32,6 +32,8 @@ set STEP=runner
 reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinvmRunner /t REG_SZ /d "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\OEM\runner.ps1" /f >> %LOG% 2>&1 || goto fail
 
 set RESULT=OK
+rem The delay lets Windows finish its first-start work before the base is closed.
+shutdown /s /t 120
 goto report
 
 :fail
