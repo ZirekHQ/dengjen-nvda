@@ -12,6 +12,6 @@ jobs:
   org-policy:
     permissions:
       contents: read
-    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@25b49a0da1e43de3a1e4c452c337c7de09e85eae # v1.6.0
+    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@3be71e937a0bdddf256dfe2ecfb58e30c5decc49 # v1.6.1
     with:
       check-crates: false
