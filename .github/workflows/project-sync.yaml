@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   sync:
-    uses: ZirekHQ/.github/.github/workflows/project-sync.yaml@3be71e937a0bdddf256dfe2ecfb58e30c5decc49 # v1.6.1
+    uses: ZirekHQ/.github/.github/workflows/project-sync.yaml@e41e8e0ddb8d8bb922c9084fe74d4aa56e70b142 # v1.6.2
     secrets:
       PROJECT_APP_CLIENT_ID: ${{ secrets.PROJECT_APP_CLIENT_ID }}
       PROJECT_APP_PRIVATE_KEY: ${{ secrets.PROJECT_APP_PRIVATE_KEY }}
