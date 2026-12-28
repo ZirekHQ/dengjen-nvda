@@ -1,0 +1,68 @@
+"""Checks that the host can run the guest now."""
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+from scripts.winvm.container import Mode
+from scripts.winvm.manifest import WinvmError
+from scripts.winvm.store import Store
+
+GIB = 2**30
+PROC = Path("/proc")
+KVM = Path("/dev/kvm")
+BUILD_DISK_GIB = 40
+RUN_DISK_GIB = 10
+MEMORY_GIB = 6
+
+
+def check_host(store: Store, mode: Mode) -> None:
+    if not os.access(KVM, os.R_OK | os.W_OK):
+        raise WinvmError(f"this account cannot use {KVM}")
+    needed = BUILD_DISK_GIB if mode is Mode.BUILD else RUN_DISK_GIB
+    _require("disk space", shutil.disk_usage(store.root).free, needed)
+    _require("memory", _available_memory(), MEMORY_GIB)
+    if _vmware_guest_runs():
+        raise WinvmError("a VMware guest is running; stop it first")
+
+
+def check_cpu_pressure(limit: float = 10.0) -> None:
+    """Refuse a latency run on a busy host, where it would measure the host."""
+    try:
+        text = (PROC / "pressure" / "cpu").read_text()
+    except OSError:
+        return
+    found = re.search(r"^some .*?avg60=([\d.]+)", text, re.MULTILINE)
+    if found and float(found[1]) > limit:
+        raise WinvmError(
+            f"host CPU pressure is {found[1]}%, above {limit}%; stop other jobs first"
+        )
+
+
+def _require(what: str, free_bytes: int, needed_gib: int) -> None:
+    if free_bytes < needed_gib * GIB:
+        raise WinvmError(
+            f"not enough {what}: {free_bytes / GIB:.1f} GiB free, {needed_gib} GiB needed"
+        )
+
+
+def _available_memory() -> int:
+    found = re.search(
+        r"^MemAvailable:\s+(\d+) kB", (PROC / "meminfo").read_text(), re.MULTILINE
+    )
+    return int(found[1]) * 1024 if found else 0
+
+
+def _vmware_guest_runs() -> bool:
+    return any(
+        _process_name(path).startswith("vmware-vmx")
+        for path in PROC.glob("[0-9]*/comm")
+    )
+
+
+def _process_name(path: Path) -> str:
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
