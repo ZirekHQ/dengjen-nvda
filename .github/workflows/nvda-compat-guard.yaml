@@ -1,8 +1,8 @@
 name: NVDA compatibility guard
 
-# The vendored wheels are cp313-only, so the add-on breaks the day NVDA
-# ships another Python. Running the real-NVDA e2e suite against upcoming
-# NVDA builds surfaces that before the stable release does.
+# The vendored wheels cover only the Pythons in vendor_libs.py, so the add-on
+# breaks the day NVDA ships another one. Running the real-NVDA e2e suite
+# against upcoming NVDA builds surfaces that before the stable release does.
 on:
   schedule:
     - cron: "0 6 * * 1"

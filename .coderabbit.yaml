@@ -29,7 +29,7 @@ reviews:
   path_instructions:
     - path: "**"
       instructions: |
-        - This is an NVDA screen-reader add-on: Python 3.13, Windows-only runtime (gRPC server, vendored native wheels).
+        - This is an NVDA screen-reader add-on: Python 3.13, plus 3.15 for NVDA alpha builds, Windows-only runtime (gRPC server, vendored native wheels).
         - Focus strictly on correctness, thread/asyncio safety, and resource lifecycle (subprocess, socket, and file handles).
         - Avoid nitpicking style, naming conventions, or formatting unless it impacts a public/NVDA-facing API.
         - Flag any silent exception swallowing, especially around gRPC calls, subprocess spawning, and speech task processing that could leave NVDA silently mute.

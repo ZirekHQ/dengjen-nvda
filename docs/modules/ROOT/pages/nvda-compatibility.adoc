@@ -12,10 +12,24 @@ the two in sync and well-formed:
   `minimumNVDAVersion`.
 
 The floor comes from a real runtime dependency, not an aspirational
-target: the bundled `dengjen-tts-grpc.exe` binary needs NVDA's Python
-3.13 64-bit runtime, a requirement in place since v3.2-beta.1. See
+target: the bundled Python libraries need NVDA's Python 3.13 64-bit
+runtime, a requirement in place since v3.2-beta.1. See
 xref:index.adoc[Requirements] and xref:architecture.adoc[Container] for
-how that subprocess is launched.
+how the add-on and its engine fit together.
+
+== Supported Python versions
+
+NVDA loads the add-on into its own Python, so the bundled `grpcio` and
+`cffi` need an extension module for that exact Python version.
+`vendor_libs.py` installs one set for each version it lists:
+
+* `PYTHON_VERSION`: 3.13, which NVDA 2026.1 and later embed.
+* `EXTRA_PYTHON_VERSIONS`: 3.15, which NVDA alpha builds embed.
+
+When NVDA moves to another Python, add that version to
+`EXTRA_PYTHON_VERSIONS`, widen `requires-python` in `pyproject.toml` to
+include it, and run `uv lock`. The fetch fails when a bundled
+extension module has no build for a listed version.
 
 == Why the floor moved
 
