@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en">
-<file id="README.md" original="https://raw.githubusercontent.com/ZirekHQ/dengjen-nvda/ade9476599a88251a12a8aa3d566b78382f2a7f6/README.md">
+<file id="README.md" original="https://raw.githubusercontent.com/ZirekHQ/dengjen-nvda/f4e7c1cae8c8a016dc10e277219e65fb45cf580e/README.md">
 <skeleton>
 # $(ID:a70e048f-26ec-46c6-a8d9-bfca77844d8a)
 
@@ -90,7 +90,7 @@ $(ID:01d9422b-6778-4312-a68d-a3b453286759)
 $(ID:b315c751-95e5-4b56-a4c3-e64c83b9e55f)
 $(ID:3cdcc9dd-9dd4-4650-909e-4da4a91139c2)
 
-$(ID:4669310d-91f8-46fc-9bb9-c334305d9e05)
+$(ID:7450a097-8c1b-4371-b437-e61ff389d294)
 
 ### $(ID:dc75fe9d-34d6-45bb-9ba3-163f6ba34a00)
 
@@ -124,11 +124,11 @@ $(ID:5a4f6004-6bfa-4f27-a661-302e8844c456)
 |$(ID:13ba4659-9627-4440-823f-766ab9e2b6a2)|
 |$(ID:3ef1ec5b-7f44-4098-9db8-0ea25400c003)|
 |$(ID:d6e5752c-966f-490e-9f30-c5ddffd953cc)|
-|$(ID:f61cd31d-90b9-4a19-93a0-7234e9f944e1)|
-|$(ID:a89e5967-0a56-45cd-ad50-fc90534b962e)|
+|$(ID:8cd6be2d-af72-4ff6-ac7d-56472ca42e26)|
+|$(ID:b941c964-de15-4ea2-acce-eebf8780d54c)|
 |$(ID:82b006c0-3720-45ab-b417-c1a05f4bf63f)|
 
-$(ID:a05d5459-aa5a-41b4-82bd-92c384664056)
+$(ID:c18c9367-bb83-4970-aa7f-43a2c60b796e)
 
 # $(ID:2798348a-510e-40e2-9056-b37a3932213a)
 
@@ -590,12 +590,12 @@ $(ID:a55ebd22-dc4b-44e2-a491-ebf216cc3db7)
 <source>- `Noise w` sets how much the duration of individual speech sounds varies, which comes across as rhythm. Higher values sound less mechanical but can blur articulation.</source>
 </segment>
 </unit>
-<unit id="4669310d-91f8-46fc-9bb9-c334305d9e05">
+<unit id="7450a097-8c1b-4371-b437-e61ff389d294">
 <notes>
 <note appliesTo="source">line: 90</note>
 </notes>
 <segment>
-<source>Above 50, the sliders scale up to twice the voice's default for `Length scale` and three times the default for `Noise scale` and `Noise w`. Because 50 always means "this voice's default", a given slider position keeps its meaning when you switch to a different voice.</source>
+<source>Above 50, the sliders scale up to twice the voice's default for `Length scale` and three times the default for `Noise scale` and `Noise w`. Below 50, they scale down evenly to 0.1 at 0. Because 50 always means "this voice's default", a given slider position keeps its meaning when you switch to a different voice.</source>
 </segment>
 </unit>
 <unit id="dc75fe9d-34d6-45bb-9ba3-163f6ba34a00">
@@ -808,24 +808,24 @@ $(ID:a55ebd22-dc4b-44e2-a491-ebf216cc3db7)
 <source> `rt_list_url` | Fast variant catalogue URL | `voices.json` </source>
 </segment>
 </unit>
-<unit id="f61cd31d-90b9-4a19-93a0-7234e9f944e1">
+<unit id="8cd6be2d-af72-4ff6-ac7d-56472ca42e26">
 <notes>
 <note appliesTo="source">line: 124</note>
 <note appliesTo="source">prefix: |</note>
 <note appliesTo="source">suffix: |</note>
 </notes>
 <segment>
-<source> `rt_download_prefix` | Base URL of fast variant archives | `&lt;voice key&gt;.tar.gz` </source>
+<source> `rt_download_prefix` | Base URL of fast variant archives | `&lt;voice key&gt;.tar.gz`, byte for byte from the revision named in `piper_sources.py` (size and SHA-256 are pinned in `rt_pins.py`) </source>
 </segment>
 </unit>
-<unit id="a89e5967-0a56-45cd-ad50-fc90534b962e">
+<unit id="b941c964-de15-4ea2-acce-eebf8780d54c">
 <notes>
 <note appliesTo="source">line: 125</note>
 <note appliesTo="source">prefix: |</note>
 <note appliesTo="source">suffix: |</note>
 </notes>
 <segment>
-<source> `kokoro_download_prefix` | Base URL of Kokoro files | `onnx/model.onnx`, `tokenizer.json`, `voices/&lt;preset&gt;.bin` </source>
+<source> `kokoro_download_prefix` | Base URL of Kokoro files | `onnx/model.onnx`, `tokenizer.json`, `voices/&lt;preset&gt;.bin`, byte for byte from the revision named in `kokoro_pins.py` (each SHA-256 is checked) </source>
 </segment>
 </unit>
 <unit id="82b006c0-3720-45ab-b417-c1a05f4bf63f">
@@ -838,12 +838,12 @@ $(ID:a55ebd22-dc4b-44e2-a491-ebf216cc3db7)
 <source> `japanese_dictionary_url` | Full URL of the Japanese dictionary archive | `naist-jdic-jpreprocess.tar.gz` from the jpreprocess v0.15.0 release, byte for byte (its size and SHA-256 are checked) </source>
 </segment>
 </unit>
-<unit id="a05d5459-aa5a-41b4-82bd-92c384664056">
+<unit id="c18c9367-bb83-4970-aa7f-43a2c60b796e">
 <notes>
 <note appliesTo="source">line: 128</note>
 </notes>
 <segment>
-<source>Only `https://` URLs are accepted. Any other value is ignored, with a warning in NVDA's log. After saving `nvda.ini`, start NVDA again and click `Refresh voices list` so the catalogue is fetched from the mirror.</source>
+<source>Only `https://` URLs are accepted. Any other value is ignored, with a warning in NVDA's log. File downloads also refuse a redirect to a non-HTTPS address; only Kokoro, Piper-Plus and the Japanese dictionary may follow one, because their SHA-256 is checked. Fast variant archives stay HTTPS-only although their SHA-256 is checked too. After saving `nvda.ini`, start NVDA again and click `Refresh voices list` so the catalogue is fetched from the mirror.</source>
 </segment>
 </unit>
 <unit id="2798348a-510e-40e2-9056-b37a3932213a">
