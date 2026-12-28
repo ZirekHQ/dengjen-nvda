@@ -85,7 +85,7 @@ def test_install_command_targets_windows_cp313_with_hashes(tmp_path):
 
 
 class FakeExtensionRun(FakeRun):
-    """Writes one version-tagged extension module per install."""
+    """Writes a top-level and a nested version-tagged extension module per install."""
 
     def __init__(self, lib_dir, available=("3.13", "3.15")):
         super().__init__(lib_dir)
@@ -95,28 +95,36 @@ class FakeExtensionRun(FakeRun):
         result = super().__call__(cmd, **kwargs)
         if "--target" in cmd:
             version = cmd[cmd.index("--python-version") + 1]
-            package = Path(cmd[cmd.index("--target") + 1]) / "grpc" / "_cython"
+            target = Path(cmd[cmd.index("--target") + 1])
+            package = target / "grpc" / "_cython"
             package.mkdir(parents=True, exist_ok=True)
             if version in self.available:
                 tag = "cp" + version.replace(".", "")
                 (package / f"cygrpc.{tag}-win_amd64.pyd").write_text(version)
+                (target / f"_cffi_backend.{tag}-win_amd64.pyd").write_text(version)
         return result
 
 
 def test_fetch_bundles_the_extension_modules_of_every_nvda_python(env):
     lock, lib, marker = env
     vendor.fetch(lock, lib, marker, FakeExtensionRun(lib))
-    cython = lib / "grpc" / "_cython"
-    assert {path.name: path.read_text() for path in cython.iterdir()} == {
-        "cygrpc.cp313-win_amd64.pyd": "3.13",
-        "cygrpc.cp315-win_amd64.pyd": "3.15",
+    modules = {
+        path.relative_to(lib).as_posix(): path.read_text()
+        for path in lib.rglob("*-win_amd64.pyd")
+    }
+    assert modules == {
+        "_cffi_backend.cp313-win_amd64.pyd": "3.13",
+        "_cffi_backend.cp315-win_amd64.pyd": "3.15",
+        "grpc/_cython/cygrpc.cp313-win_amd64.pyd": "3.13",
+        "grpc/_cython/cygrpc.cp315-win_amd64.pyd": "3.15",
     }
 
 
 def test_fetch_fails_when_an_extension_has_no_build_for_a_supported_python(env):
     lock, lib, marker = env
+    run = FakeExtensionRun(lib, available=("3.13",))
     with pytest.raises(SystemExit, match=r"Python 3\.15 .*grpc/_cython/cygrpc"):
-        vendor.fetch(lock, lib, marker, FakeExtensionRun(lib, available=("3.13",)))
+        vendor.fetch(lock, lib, marker, run)
     assert not marker.exists()
 
 
