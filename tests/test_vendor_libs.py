@@ -1,6 +1,7 @@
 import os
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -81,6 +82,42 @@ def test_install_command_targets_windows_cp313_with_hashes(tmp_path):
     assert cmd[cmd.index("--python-platform") + 1] == "x86_64-pc-windows-msvc"
     assert cmd[cmd.index("--python-version") + 1] == "3.13"
     assert cmd[cmd.index("--target") + 1] == str(tmp_path / "lib")
+
+
+class FakeExtensionRun(FakeRun):
+    """Writes one version-tagged extension module per install."""
+
+    def __init__(self, lib_dir, available=("3.13", "3.15")):
+        super().__init__(lib_dir)
+        self.available = available
+
+    def __call__(self, cmd, **kwargs):
+        result = super().__call__(cmd, **kwargs)
+        if "--target" in cmd:
+            version = cmd[cmd.index("--python-version") + 1]
+            package = Path(cmd[cmd.index("--target") + 1]) / "grpc" / "_cython"
+            package.mkdir(parents=True, exist_ok=True)
+            if version in self.available:
+                tag = "cp" + version.replace(".", "")
+                (package / f"cygrpc.{tag}-win_amd64.pyd").write_text(version)
+        return result
+
+
+def test_fetch_bundles_the_extension_modules_of_every_nvda_python(env):
+    lock, lib, marker = env
+    vendor.fetch(lock, lib, marker, FakeExtensionRun(lib))
+    cython = lib / "grpc" / "_cython"
+    assert {path.name: path.read_text() for path in cython.iterdir()} == {
+        "cygrpc.cp313-win_amd64.pyd": "3.13",
+        "cygrpc.cp315-win_amd64.pyd": "3.15",
+    }
+
+
+def test_fetch_fails_when_an_extension_has_no_build_for_a_supported_python(env):
+    lock, lib, marker = env
+    with pytest.raises(SystemExit, match=r"Python 3\.15 .*grpc/_cython/cygrpc"):
+        vendor.fetch(lock, lib, marker, FakeExtensionRun(lib, available=("3.13",)))
+    assert not marker.exists()
 
 
 def test_fetch_installs_prunes_and_writes_marker(env):

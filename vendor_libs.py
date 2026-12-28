@@ -1,7 +1,8 @@
 """Installs the third-party libraries bundled into the add-on from uv.lock.
 
 Usage:
-    python vendor_libs.py fetch    install the `vendor` dependency group into lib/
+    python vendor_libs.py fetch    install the `vendor` dependency group into lib/,
+                                   for every Python version listed below
 """
 
 import hashlib
@@ -9,6 +10,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -20,6 +22,7 @@ MARKER = LIB_DIR / ".vendored-libs-fetched"
 NON_BUILD_TARGETS = frozenset({"pot", "mergePot"})
 PYTHON_PLATFORM = "x86_64-pc-windows-msvc"
 PYTHON_VERSION = "3.13"
+EXTRA_PYTHON_VERSIONS = ("3.15",)
 PRUNED_DIR_NAMES = ("tests", "test", "__pycache__", "bin")
 PRUNED_DIR_GLOBS = ("*.dist-info", "*.data")
 PRUNED_PATHS = (
@@ -60,7 +63,7 @@ def export_requirements(run=subprocess.run):
     return run(cmd, check=True, capture_output=True, text=True).stdout
 
 
-def install_command(target):
+def install_command(target, python_version=PYTHON_VERSION):
     return [
         "uv",
         "pip",
@@ -70,7 +73,7 @@ def install_command(target):
         "--python-platform",
         PYTHON_PLATFORM,
         "--python-version",
-        PYTHON_VERSION,
+        python_version,
         "--only-binary",
         ":all:",
         "--require-hashes",
@@ -78,6 +81,37 @@ def install_command(target):
         "-r",
         "-",
     ]
+
+
+def _install(target, requirements, run, python_version=PYTHON_VERSION):
+    command = install_command(target, python_version)
+    run(command, input=requirements, check=True, text=True)
+
+
+def _extension_suffix(python_version):
+    return f".cp{python_version.replace('.', '')}-win_amd64.pyd"
+
+
+def _extensions(root, python_version):
+    suffix = _extension_suffix(python_version)
+    return {
+        path.relative_to(root).as_posix().removesuffix(suffix): path
+        for path in root.rglob(f"*{suffix}")
+    }
+
+
+def add_extensions(lib_dir, requirements, python_version, run=subprocess.run):
+    """Adds the extension modules of another Python version beside the installed ones."""
+    with tempfile.TemporaryDirectory() as staging:
+        _install(staging, requirements, run, python_version)
+        built = _extensions(Path(staging), python_version)
+        missing = _extensions(lib_dir, PYTHON_VERSION).keys() - built.keys()
+        if missing:
+            raise SystemExit(
+                f"No Python {python_version} build of: {', '.join(sorted(missing))}."
+            )
+        for name, path in built.items():
+            shutil.copyfile(path, lib_dir / (name + _extension_suffix(python_version)))
 
 
 def prune(lib_dir):
@@ -114,7 +148,9 @@ def fetch(lock=LOCK, lib_dir=LIB_DIR, marker=MARKER, run=subprocess.run):
     try:
         requirements = export_requirements(run)
         shutil.rmtree(lib_dir, ignore_errors=True)
-        run(install_command(lib_dir), input=requirements, check=True, text=True)
+        _install(lib_dir, requirements, run)
+        for python_version in EXTRA_PYTHON_VERSIONS:
+            add_extensions(lib_dir, requirements, python_version, run)
     except FileNotFoundError:
         raise SystemExit(
             "uv is required: https://docs.astral.sh/uv/getting-started/installation/"

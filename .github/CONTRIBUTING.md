@@ -110,7 +110,7 @@ Coverage note: `tests/`, `tests_contract/` and `tests_gui/` feed one `coverage.x
 
 ## Bundled libraries
 
-The add-on bundles native dependencies built for Python 3.13 / Windows x64. They are not committed: the `vendor` dependency group in `pyproject.toml` and `uv.lock` pin them, and `lib/` is generated.
+The add-on bundles native dependencies built for Windows x64 and for each Python that a supported or upcoming NVDA embeds: 3.13, and 3.15 for NVDA alpha builds. `EXTRA_PYTHON_VERSIONS` in `vendor_libs.py` lists the additional ones. They are not committed: the `vendor` dependency group in `pyproject.toml` and `uv.lock` pin them, and `lib/` is generated.
 
 ```bash
 python vendor_libs.py fetch                  # install the locked libraries into lib/; run before scons or pytest
