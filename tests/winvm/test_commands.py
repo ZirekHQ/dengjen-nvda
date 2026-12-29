@@ -30,6 +30,7 @@ class FakeGuest:
         self.exit_code = 0
         self.check_code = 0
         self.provision = "OK"
+        self.provision_log = "provision details"
         self.crashes = False
         self.start_error = None
         self.power_off_error = None
@@ -56,7 +57,7 @@ class FakeGuest:
         (self.store.building / "data.qcow2").write_bytes(b"new")
         if self.leaves_marker:
             (self.store.building / "windows.boot").touch()
-        (self.store.share / "provision.log").write_text("provision details")
+        (self.store.share / "provision.log").write_text(self.provision_log)
         (self.store.share / "provision.result").write_text(self.provision)
 
     def _work(self):
@@ -339,6 +340,22 @@ def test_failed_provisioning_names_the_step_and_keeps_the_log(ctx, guest):
         rebuild(ctx)
 
     assert (ctx.store.root / "last.log").read_text() == "provision details"
+
+
+@pytest.mark.parametrize(
+    ("log", "warned"),
+    [
+        ("contacted github.com\r\nNO CONTACT pypi.org timed out\r\n", True),
+        ("contacted github.com\r\ncontacted pypi.org\r\n", False),
+    ],
+)
+def test_base_built_offline_warns_about_certificates(ctx, guest, capsys, log, warned):
+    guest.provision_log = log
+
+    rebuild(ctx)
+
+    message = "without root certificates for pypi.org"
+    assert (message in capsys.readouterr().err) is warned
 
 
 def test_interrupted_install_is_not_reused(ctx, guest):

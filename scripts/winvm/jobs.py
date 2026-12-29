@@ -28,6 +28,7 @@ def clear_share(store: Store) -> None:
 
 
 def submit(store: Store, script: str, files: Sequence[Path] = ()) -> str:
+    """Write the job that the next guest start runs; a running guest caches `job.id` and misses it."""
     clear_share(store)
     for path in files:
         shutil.copy(path, store.share)

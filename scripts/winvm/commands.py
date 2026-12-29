@@ -1,5 +1,6 @@
 """The commands of the disposable Windows guest."""
 
+import re
 import shutil
 import sys
 from collections.abc import Iterator, Sequence
@@ -214,13 +215,21 @@ def _install(ctx: Context) -> None:
     )
     result = ctx.store.share / "provision.result"
     jobs.wait_for(result, INSTALL_S, container.is_running)
-    _log_path(ctx).write_bytes(
-        jobs.read_result(ctx.store.share / "provision.log", jobs.LOG_LIMIT)
-    )
+    log = jobs.read_result(ctx.store.share / "provision.log", jobs.LOG_LIMIT)
+    _log_path(ctx).write_bytes(log)
     outcome = jobs.read_result(result, 64).decode(errors="replace").strip()
     if outcome != "OK":
         raise WinvmError(f"provisioning ended with {outcome!r}; see {_log_path(ctx)}")
+    _warn_missing_certificates(log.decode(errors="replace"))
     container.await_power_off(POWER_OFF_S)
+
+
+def _warn_missing_certificates(log: str) -> None:
+    hosts = re.findall(r"^NO CONTACT (\S+)", log, re.MULTILINE)
+    if hosts:
+        _say(
+            f"the base is without root certificates for {', '.join(hosts)}; tests that download may fail until a `rebuild` with a network"
+        )
 
 
 def _verify(ctx: Context) -> None:
