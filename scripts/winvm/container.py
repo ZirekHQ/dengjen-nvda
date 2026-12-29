@@ -23,7 +23,9 @@ class Mode(StrEnum):
     BUILD = "build"
 
 
-def run_args(manifest: Manifest, store: Store, mode: Mode, install: bool) -> list[str]:
+def run_args(
+    manifest: Manifest, store: Store, mode: Mode, install: bool, cpu: str = ""
+) -> list[str]:
     settings = {
         "NETWORK": "user",
         "VERSION": "11l",
@@ -32,6 +34,8 @@ def run_args(manifest: Manifest, store: Store, mode: Mode, install: bool) -> lis
         "DISK_SIZE": f"{manifest.disk_gb}G",
         "DISK_FMT": "qcow2",
     }
+    if cpu:
+        settings["CPU_MODEL"] = cpu
     args = [
         "docker",
         "run",

@@ -3,7 +3,8 @@ import sys
 
 import pytest
 
-from scripts.winvm.__main__ import handle_stop_signals
+from scripts.winvm import commands
+from scripts.winvm.__main__ import handle_stop_signals, main
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="winvm needs a Linux host"
@@ -36,3 +37,18 @@ def test_a_run_under_nohup_survives_a_closed_terminal():
 
     signal.raise_signal(signal.SIGHUP)
     assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+
+def test_the_processor_model_is_not_passed_to_pytest(monkeypatch):
+    runs = []
+
+    def record(ctx, suite, extra):
+        runs.append((ctx.cpu, suite, extra))
+        return 0
+
+    monkeypatch.setattr(commands, "test", record)
+
+    main(["test", "contract", "--cpu", "Nehalem", "-k", "speak"])
+    main(["test", "contract"])
+
+    assert runs == [("Nehalem", "contract", ["-k", "speak"]), ("", "contract", [])]

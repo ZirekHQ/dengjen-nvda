@@ -1,5 +1,6 @@
 import signal
 import sys
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -27,6 +28,7 @@ class FakeGuest:
         self.store = store
         self.mode = None
         self.started = []
+        self.start_args = []
         self.scripts = []
         self.exit_code = 0
         self.check_code = 0
@@ -50,6 +52,7 @@ class FakeGuest:
             )[1]
         )
         self.started.append(self.mode)
+        self.start_args.append(args)
         if any(arg.endswith(":/custom.iso:ro") for arg in args):
             self._install()
         elif self.crashes:
@@ -169,6 +172,12 @@ def test_up_that_never_becomes_ready_leaves_nothing_behind(ctx, guest, base):
         up(ctx)
 
     assert not ctx.store.run.exists()
+
+
+def test_a_suite_runs_on_the_chosen_processor_model(ctx, guest, base):
+    run_suite(replace(ctx, cpu="Nehalem"), "unit", [])
+
+    assert "CPU_MODEL=Nehalem" in guest.start_args[-1]
 
 
 def test_test_refuses_a_missing_base(ctx, guest):

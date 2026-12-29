@@ -21,6 +21,7 @@ python3 -m scripts.winvm test gui                     # tests_gui/
 python3 -m scripts.winvm test contract                # tests_contract/
 python3 -m scripts.winvm test latency                 # only the latency contract
 python3 -m scripts.winvm test e2e -k settings -s      # tests_e2e/, with any pytest options
+python3 -m scripts.winvm test contract --cpu Nehalem  # on a processor without AVX
 python3 -m scripts.winvm up                           # a clean guest to look at
 python3 -m scripts.winvm down                         # stop it and delete its disk
 python3 -m scripts.winvm destroy [--iso]              # delete the guest and its base
@@ -31,6 +32,9 @@ python3 -m scripts.winvm destroy [--iso]              # delete the guest and its
   jobs, and `test` refuses until `down`.
 - A path inside the suite's directory replaces the whole suite: `test unit tests/test_async_engine.py`.
   A path that is the value of an option such as `--deselect` or `--ignore` does not.
+- `--cpu` takes a QEMU processor model; the default is the host's processor. Choose a model
+  without AVX to find code that needs AVX or AVX2. A model with AVX but without AVX2 proves
+  nothing on a host with AVX2: the guest hides the flag, but the instructions still run.
 - Uncommitted and untracked files run too, so a throwaway probe test needs no commit.
 - `test` fetches the pinned binaries and builds the add-on bundle first. It deletes older
   `dengjen_neural_voices-*.nvda-addon` files in the checkout's root.
