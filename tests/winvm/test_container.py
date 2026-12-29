@@ -92,6 +92,14 @@ def test_base_is_mounted_read_only_for_runs(store, mode):
     ]
 
 
+def test_processor_model_reaches_the_guest_only_when_chosen(store):
+    default = run_args(load(), store, Mode.TEST, install=False)
+    chosen = run_args(load(), store, Mode.TEST, install=False, cpu="Nehalem")
+
+    assert not [value for value in _values(default, "-e") if "CPU_MODEL" in value]
+    assert "CPU_MODEL=Nehalem" in _values(chosen, "-e")
+
+
 def test_mode_travels_as_a_label(store):
     labels = _values(run_args(load(), store, Mode.TEST, install=False), "--label")
 

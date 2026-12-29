@@ -22,6 +22,12 @@ def _parser() -> argparse.ArgumentParser:
         "test", help="run a suite in a clean guest; other options go to pytest"
     )
     test.add_argument("suite", choices=sorted(SUITES))
+    test.add_argument(
+        "--cpu",
+        default="",
+        metavar="MODEL",
+        help="QEMU processor model, such as Nehalem (no AVX); default: the host's",
+    )
     sub.add_parser("down", help="stop the guest and delete its disk")
     sub.add_parser("rebuild", help="build a new base from the tracked inputs")
     destroy = sub.add_parser("destroy", help="delete the guest and its base")
@@ -45,12 +51,12 @@ def _dispatch(
     return 0
 
 
-def _context(command: str) -> commands.Context:
+def _context(command: str, cpu: str) -> commands.Context:
     # Cleanup must work even when a guest file is unreadable.
     inputs = "" if command in ("down", "destroy") else fingerprint()
     store = Store(Path.home() / ".local/share/dengjen-winvm")
     today = datetime.now().astimezone().date()
-    return commands.Context(load(), inputs, store, WINVM_DIR.parents[1], today)
+    return commands.Context(load(), inputs, store, WINVM_DIR.parents[1], today, cpu)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     if extra and options.command != "test":
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     try:
-        return _dispatch(options, extra, _context(options.command))
+        return _dispatch(
+            options, extra, _context(options.command, getattr(options, "cpu", ""))
+        )
     except (WinvmError, OSError) as error:
         print(f"winvm: {error}", file=sys.stderr)
         return 2

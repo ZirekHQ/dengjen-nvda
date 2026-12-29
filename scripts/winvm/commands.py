@@ -60,6 +60,7 @@ class Context:
     store: Store
     repo: Path
     today: date
+    cpu: str = ""
 
 
 def up(ctx: Context) -> None:
@@ -195,7 +196,9 @@ def _run_job(
         prepare_run(ctx.store)
     _log_path(ctx).unlink(missing_ok=True)
     job_id = jobs.submit(ctx.store, script, files)
-    container.start(container.run_args(ctx.manifest, ctx.store, mode, install=False))
+    container.start(
+        container.run_args(ctx.manifest, ctx.store, mode, install=False, cpu=ctx.cpu)
+    )
     code = jobs.wait(ctx.store, job_id, timeout_s, container.is_running)
     jobs.copy_log(ctx.store, job_id, _log_path(ctx))
     if mode is Mode.TEST or code:
