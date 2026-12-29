@@ -22,7 +22,8 @@ def share(tmp_path):
     share, work = tmp_path / "share", tmp_path / "work"
     share.mkdir()
     text = RUNNER.read_text(encoding="utf-8")
-    assert GUEST_SHARE in text and GUEST_WORK in text
+    assert GUEST_SHARE in text
+    assert GUEST_WORK in text
     script = tmp_path / "runner.ps1"
     script.write_text(
         text.replace(GUEST_SHARE, str(share)).replace(GUEST_WORK, str(work)),

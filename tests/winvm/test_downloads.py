@@ -35,8 +35,10 @@ def test_fetch_stores_a_verified_file(source, tmp_path):
 
 
 def test_fetch_rejects_a_wrong_hash_and_leaves_no_file(source, tmp_path):
+    download = _download(source, "0" * 64)
+
     with pytest.raises(WinvmError, match=r"setup\.exe"):
-        fetch(_download(source, "0" * 64), tmp_path / "cache")
+        fetch(download, tmp_path / "cache")
 
     assert list((tmp_path / "cache").iterdir()) == []
 
@@ -56,10 +58,11 @@ def test_fetch_replaces_a_corrupt_cached_file(source, tmp_path):
 
 
 def test_unreachable_source_is_an_expected_failure(source, tmp_path):
+    download = _download(source)
     source.unlink()
 
     with pytest.raises(WinvmError, match=r"setup\.exe"):
-        fetch(_download(source), tmp_path / "cache")
+        fetch(download, tmp_path / "cache")
 
 
 @pytest.fixture
