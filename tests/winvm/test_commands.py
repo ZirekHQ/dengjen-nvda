@@ -571,6 +571,24 @@ def test_expected_errors_exit_2_without_a_traceback(
     assert "Traceback" not in error
 
 
+@pytest.mark.parametrize(
+    ("argv", "code"),
+    [(["down"], 0), (["destroy"], 0), (["test", "unit"], 2), (["rebuild"], 2)],
+    ids=lambda value: value[0] if isinstance(value, list) else None,
+)
+def test_only_cleanup_works_without_readable_guest_files(
+    guest, monkeypatch, capsys, tmp_path, argv, code
+):
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "install.bat")
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("scripts.winvm.__main__.fingerprint", unreadable)
+
+    assert main(argv) == code
+    assert ("Permission denied" in capsys.readouterr().err) is bool(code)
+
+
 def test_host_failure_is_not_a_failed_test(monkeypatch, capsys):
     def full_disk(*_args):
         raise OSError(28, "No space left on device")

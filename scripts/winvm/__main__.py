@@ -45,17 +45,21 @@ def _dispatch(
     return 0
 
 
+def _context(command: str) -> commands.Context:
+    # Cleanup must work even when a guest file is unreadable.
+    inputs = "" if command in ("down", "destroy") else fingerprint()
+    store = Store(Path.home() / ".local/share/dengjen-winvm")
+    today = datetime.now().astimezone().date()
+    return commands.Context(load(), inputs, store, WINVM_DIR.parents[1], today)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     options, extra = parser.parse_known_args(argv)
     if extra and options.command != "test":
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
-    store = Store(Path.home() / ".local/share/dengjen-winvm")
-    today = datetime.now().astimezone().date()
-    inputs = fingerprint()
-    ctx = commands.Context(load(), inputs, store, WINVM_DIR.parents[1], today)
     try:
-        return _dispatch(options, extra, ctx)
+        return _dispatch(options, extra, _context(options.command))
     except (WinvmError, OSError) as error:
         print(f"winvm: {error}", file=sys.stderr)
         return 2
