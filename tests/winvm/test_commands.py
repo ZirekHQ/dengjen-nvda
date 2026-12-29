@@ -1,3 +1,4 @@
+import signal
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -94,7 +95,13 @@ def store(tmp_path):
 
 @pytest.fixture
 def ctx(store, tmp_path):
-    return Context(manifest=load(), store=store, repo=tmp_path / "repo", today=TODAY)
+    return Context(
+        manifest=load(),
+        fingerprint=fingerprint(),
+        store=store,
+        repo=tmp_path / "repo",
+        today=TODAY,
+    )
 
 
 @pytest.fixture
@@ -312,6 +319,32 @@ def test_rebuild_replaces_the_base(ctx, guest, base):
     assert guest.mode is None
 
 
+def test_inputs_edited_during_the_install_do_not_change_the_stamp(
+    ctx, guest, monkeypatch
+):
+    def start(args):
+        monkeypatch.setattr(commands, "fingerprint", lambda: "edited")
+        guest.start(args)
+
+    monkeypatch.setattr(commands.container, "start", start)
+
+    rebuild(ctx)
+
+    assert read_base(ctx.store).fingerprint == ctx.fingerprint
+
+
+def test_inputs_edited_before_the_install_stop_the_rebuild(
+    ctx, guest, base, monkeypatch
+):
+    monkeypatch.setattr(commands, "fingerprint", lambda: "edited")
+
+    with pytest.raises(WinvmError, match="changed"):
+        rebuild(ctx)
+
+    assert guest.started == []
+    assert (ctx.store.base / "data.qcow2").read_bytes() == b"old"
+
+
 def test_guest_scripts_reach_windows_with_windows_line_endings(ctx, guest):
     rebuild(ctx)
 
@@ -424,6 +457,70 @@ def test_down_twice_stops_the_guest_and_keeps_the_base(ctx, guest, base):
     assert guest.mode is None
     assert not ctx.store.run.exists()
     assert read_base(ctx.store)
+
+
+@pytest.fixture
+def stop_handler():
+    """Install a stop signal's handler for one test."""
+    before = {}
+
+    def install(number, handler):
+        before.setdefault(number, signal.getsignal(number))
+        signal.signal(number, handler)
+
+    yield install
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+def _signal_during_kill(guest, monkeypatch, number):
+    def kill():
+        signal.raise_signal(number)
+        guest.kill()
+
+    monkeypatch.setattr(commands.container, "kill", kill)
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP", "SIGINT"])
+def test_stop_signal_during_the_cleanup_takes_effect_after_it(
+    ctx, guest, base, monkeypatch, stop_handler, name
+):
+    number = getattr(signal, name)
+    stop_handler(number, lambda received, _frame: sys.exit(128 + received))
+    _signal_during_kill(guest, monkeypatch, number)
+    ctx.store.run.mkdir()
+    guest.mode = Mode.TEST
+
+    with pytest.raises(SystemExit) as stopped:
+        down(ctx)
+
+    assert stopped.value.code == 128 + number
+    assert guest.mode is None
+    assert not ctx.store.run.exists()
+
+
+def test_cleanup_under_nohup_ignores_a_closed_terminal(
+    ctx, guest, base, monkeypatch, stop_handler
+):
+    stop_handler(signal.SIGHUP, signal.SIG_IGN)
+    _signal_during_kill(guest, monkeypatch, signal.SIGHUP)
+
+    down(ctx)
+
+    assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+
+def test_destroy_reports_a_share_it_cannot_remove(ctx, guest, base, monkeypatch):
+    ctx.store.share.mkdir()
+
+    def refuse(path, **options):
+        if not options.get("ignore_errors"):
+            raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("shutil.rmtree", refuse)
+
+    with pytest.raises(PermissionError, match=r"/share'$"):
+        destroy(ctx, iso=False)
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ and `scripts/winvm/guest/` pin.
 ## Run
 
 Run from the root of the checkout under test. The host needs `/dev/kvm`,
-`docker`, `git`, `qemu-img` and `uv`.
+`docker` (Engine 28 or newer), `git`, `qemu-img` and `uv`.
 
 ```bash
 python3 -m scripts.winvm rebuild                      # build or replace the base, about 16 minutes
@@ -42,7 +42,7 @@ python3 -m scripts.winvm destroy [--iso]              # delete the guest and its
 
 | Code | Meaning |
 |------|---------|
-| 0 to 255 from `test` | pytest's own code; 1 is a failed test |
+| 0 to 5 from `test` | pytest's own code; 1 is a failed test, or a crash of pytest's process in the guest |
 | 2 with a `winvm:` line | the tool refused or the guest failed; no test result |
 | 128 + signal | the run was stopped; the guest is removed |
 

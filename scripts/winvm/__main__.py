@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from scripts.winvm import commands
-from scripts.winvm.manifest import WINVM_DIR, WinvmError, load
+from scripts.winvm.manifest import WINVM_DIR, WinvmError, fingerprint, load
 from scripts.winvm.store import Store
 from scripts.winvm.suites import SUITES
 
@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     store = Store(Path.home() / ".local/share/dengjen-winvm")
     today = datetime.now().astimezone().date()
-    ctx = commands.Context(load(), store, WINVM_DIR.parents[1], today)
+    inputs = fingerprint()
+    ctx = commands.Context(load(), inputs, store, WINVM_DIR.parents[1], today)
     try:
         return _dispatch(options, extra, ctx)
     except (WinvmError, OSError) as error:

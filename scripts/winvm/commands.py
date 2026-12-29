@@ -2,6 +2,7 @@
 
 import re
 import shutil
+import signal
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -26,6 +27,7 @@ from scripts.winvm.store import (
     delete_building,
     delete_iso,
     delete_run,
+    delete_share,
     prepare_run,
     promote,
     read_base,
@@ -53,6 +55,7 @@ exit /b 0
 @dataclass(frozen=True)
 class Context:
     manifest: Manifest
+    fingerprint: str
     store: Store
     repo: Path
     today: date
@@ -112,7 +115,7 @@ def rebuild(ctx: Context) -> None:
 def destroy(ctx: Context, iso: bool) -> None:
     with _session(ctx):
         _discard_run(ctx)
-        shutil.rmtree(ctx.store.share, ignore_errors=True)
+        delete_share(ctx.store)
         delete_base(ctx.store)
         _log_path(ctx).unlink(missing_ok=True)
         if iso:
@@ -135,9 +138,28 @@ def _clear_orphan(ctx: Context) -> None:
 
 def _discard_run(ctx: Context) -> None:
     """Remove the guest and every disk except the base."""
-    container.kill()
-    delete_run(ctx.store)
-    delete_building(ctx.store)
+    with _stop_signals_deferred():
+        container.kill()
+        delete_run(ctx.store)
+        delete_building(ctx.store)
+
+
+@contextmanager
+def _stop_signals_deferred() -> Iterator[None]:
+    """Let the body finish, then deliver the first stop signal that arrived meanwhile."""
+    received: list[int] = []
+    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = {number: signal.getsignal(number) for number in numbers}
+    active = [number for number in numbers if before[number] != signal.SIG_IGN]
+    for number in active:
+        signal.signal(number, lambda arrived, _frame: received.append(arrived))
+    try:
+        yield
+    finally:
+        for number in active:
+            signal.signal(number, before[number])
+        if received:
+            signal.raise_signal(received[0])
 
 
 def _check_base(ctx: Context) -> None:
@@ -184,10 +206,12 @@ def _pack_source(ctx: Context, suite: suites.Suite, extra: Sequence[str]) -> lis
 def _build(ctx: Context) -> None:
     preflight.check_host(ctx.store, Mode.BUILD)
     _collect_inputs(ctx)
+    if fingerprint() != ctx.fingerprint:
+        raise WinvmError("a tracked input changed during the build; run it again")
     try:
         _install(ctx)
         _verify(ctx)
-        promote(ctx.store, BaseInfo(fingerprint(), ctx.today))
+        promote(ctx.store, BaseInfo(ctx.fingerprint, ctx.today))
     finally:
         _discard_run(ctx)
     _say("the base is ready")

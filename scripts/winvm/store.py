@@ -153,6 +153,10 @@ def delete_building(store: Store) -> None:
     _remove(store.building)
 
 
+def delete_share(store: Store) -> None:
+    _remove(store.share)
+
+
 def delete_iso(store: Store) -> None:
     _remove(store.iso)
 
