@@ -31,6 +31,7 @@
   - `pytest tests_contract/`: Real gRPC server integration (Windows only).
   - `pytest tests_gui/`: Real wxPython GUI suite (Windows only).
   - `pytest tests_e2e/`: Full NVDA automation via `nvda-addon-testkit` (Windows CI only).
+  - `python3 -m scripts.winvm test {unit,gui,contract,latency,e2e}`: The Windows suites from a Linux host, in a disposable guest (`.claude/skills/winvm/SKILL.md`).
   - `uv run --isolated --no-build --group codegen --with-requirements requirements-test.txt pytest tests_codegen`: Stub generation with real `protoc`. Runs on Linux and Windows.
 - **GUI Testing Gotchas (`tests_gui/`)**:
   - Never call `ShowModal()` (causes CI deadlock timeouts); construct -> assert -> `Destroy()`.

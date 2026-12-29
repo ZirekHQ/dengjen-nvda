@@ -33,7 +33,7 @@ The exit code is pytest's. Untracked test files run, so a throwaway probe test i
    Shut it down with `vmrun -T ws stop "$DENGJEN_VM_VMX" soft`.
 2. A user is logged in on the guest console. `-interactive` attaches to that
    session; without it `GetForegroundWindow()` is always 0. Ask the user to log
-   in; do not configure autologon.
+   in; do not configure autologon. This rule covers the VMware guest only, not the `winvm` skill's guest.
 3. Nothing else: each run idempotently provisions Python, the VC++ runtime, root certificates and the `.venv`
    under `C:\Users\<user>\dengjen-nvda` (`scripts/vm-guest-provision.bat`), then installs
    `requirements-test-e2e.txt`, `requirements-test-gui.txt` and `requirements-test.txt` into it, so
