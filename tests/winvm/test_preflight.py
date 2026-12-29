@@ -113,3 +113,14 @@ def test_cpu_pressure_above_the_limit_is_refused(host, avg60, refused):
 
 def test_host_without_pressure_data_passes(host):
     check_cpu_pressure()
+
+
+@pytest.mark.parametrize("content", [None, "unknown format\n"])
+def test_skipped_pressure_check_is_announced(host, capsys, content):
+    if content:
+        (host.proc / "pressure").mkdir()
+        (host.proc / "pressure" / "cpu").write_text(content)
+
+    check_cpu_pressure()
+
+    assert "winvm: warning: cannot read the host's CPU load" in capsys.readouterr().err

@@ -66,7 +66,7 @@ When a unit test asks to regenerate `scripts/winvm/guest/requirements.lock`, a p
 - When this guest and Windows CI disagree, trust Windows CI. The guest runs Windows 11
   LTSC, and CI runs Windows Server.
 - `contract` and `latency` refuse to start above 10% host CPU pressure. Wait for a
-  quiet host.
+  quiet host. When the kernel gives no pressure data, the tool only warns.
 - A whole run of all suites peaked at 4.1 GiB of host memory.
 - First-chunk latency on the maintainer's host, 20 samples in two runs on 2026-12-29.
   VMware numbers do not transfer.

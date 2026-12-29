@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 from scripts.winvm.container import Mode
@@ -33,15 +34,26 @@ def check_host(store: Store, mode: Mode) -> None:
 
 def check_cpu_pressure(limit: float = 10.0) -> None:
     """Refuse a latency run on a busy host, where it would measure the host."""
+    pressure = _cpu_pressure()
+    if pressure is None:
+        print(
+            "winvm: warning: cannot read the host's CPU load; latency results may be wrong",
+            file=sys.stderr,
+            flush=True,
+        )
+    elif pressure > limit:
+        raise WinvmError(
+            f"host CPU pressure is {pressure:.2f}%, above {limit}%; stop other jobs first"
+        )
+
+
+def _cpu_pressure() -> float | None:
     try:
         text = (PROC / "pressure" / "cpu").read_text()
     except OSError:
-        return
+        return None
     found = re.search(r"^some .*?avg60=([\d.]+)", text, re.MULTILINE)
-    if found and float(found[1]) > limit:
-        raise WinvmError(
-            f"host CPU pressure is {found[1]}%, above {limit}%; stop other jobs first"
-        )
+    return float(found[1]) if found else None
 
 
 def _require(what: str, free_bytes: int, needed_gib: int) -> None:
