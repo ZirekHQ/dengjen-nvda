@@ -168,6 +168,7 @@ def _stop_signals_deferred() -> Iterator[None]:
 def _active_stop_handlers() -> dict[int, Any]:
     numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     handlers = {number: signal.getsignal(number) for number in numbers}
+    # A recorded SIGHUP that `nohup` ignores would hide a later SIGTERM.
     return {n: found for n, found in handlers.items() if found != signal.SIG_IGN}
 
 

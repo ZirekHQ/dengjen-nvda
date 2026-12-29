@@ -16,7 +16,7 @@ KVM = Path("/dev/kvm")
 BUILD_DISK_GIB = 40
 RUN_DISK_GIB = 10
 MEMORY_GIB = 6
-# Older engines have CVE-2025-54388 or publish loopback ports to the local network.
+# Before 28.0, the local network reaches loopback ports; 28.2.0 to 28.3.2 have CVE-2025-54388.
 DOCKER_VERSION = (28, 3, 3)
 TOOLS = ("docker", "git", "qemu-img", "uv")
 
