@@ -88,10 +88,10 @@ def is_running() -> bool:
     return running_mode() is not None
 
 
-def engine_major() -> int | None:
+def engine_version() -> tuple[int, ...] | None:
     version = _run(["docker", "version", "-f", "{{.Server.Version}}"])
-    found = re.match(r"(\d+)\.", version)
-    return int(found[1]) if found else None
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return tuple(map(int, found.groups())) if found else None
 
 
 def kill() -> None:

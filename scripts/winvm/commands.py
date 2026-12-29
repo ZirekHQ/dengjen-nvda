@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from scripts.winvm import container, downloads, jobs, preflight, suites
 from scripts.winvm.container import Mode
@@ -148,18 +149,26 @@ def _discard_run(ctx: Context) -> None:
 def _stop_signals_deferred() -> Iterator[None]:
     """Let the body finish, then deliver the first stop signal that arrived meanwhile."""
     received: list[int] = []
-    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    before = {number: signal.getsignal(number) for number in numbers}
-    active = [number for number in numbers if before[number] != signal.SIG_IGN]
+    active = _active_stop_handlers()
     for number in active:
         signal.signal(number, lambda arrived, _frame: received.append(arrived))
     try:
         yield
+    except (WinvmError, OSError) as error:
+        if received:
+            _say(f"the cleanup failed: {error}")
+        raise
     finally:
-        for number in active:
-            signal.signal(number, before[number])
+        for number, handler in active.items():
+            signal.signal(number, handler)
         if received:
             signal.raise_signal(received[0])
+
+
+def _active_stop_handlers() -> dict[int, Any]:
+    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = {number: signal.getsignal(number) for number in numbers}
+    return {n: found for n, found in handlers.items() if found != signal.SIG_IGN}
 
 
 def _check_base(ctx: Context) -> None:

@@ -33,9 +33,11 @@ def host(tmp_path, monkeypatch):
         free=100 * GIB,
         store=Store(tmp_path),
         missing=None,
-        engine=29,
+        engine=(29, 0, 0),
     )
-    monkeypatch.setattr(preflight, "engine_major", lambda: state.engine, raising=False)
+    monkeypatch.setattr(
+        preflight, "engine_version", lambda: state.engine, raising=False
+    )
     monkeypatch.setattr(
         preflight.shutil,
         "which",
@@ -97,13 +99,20 @@ def test_missing_host_tool_is_refused_before_the_build(host, tool):
 
 
 @pytest.mark.parametrize(
-    ("major", "refused"), [(27, True), (None, True), (28, False), (29, False)]
+    ("version", "refused"),
+    [
+        ((27, 5, 1), True),
+        (None, True),
+        ((28, 3, 2), True),
+        ((28, 3, 3), False),
+        ((29, 0, 0), False),
+    ],
 )
-def test_docker_that_exposes_loopback_ports_is_refused(host, major, refused):
-    host.engine = major
+def test_docker_that_exposes_loopback_ports_is_refused(host, version, refused):
+    host.engine = version
 
     if refused:
-        with pytest.raises(WinvmError, match="Docker Engine 28"):
+        with pytest.raises(WinvmError, match=r"Docker Engine 28\.3\.3"):
             check_host(host.store, Mode.TEST)
     else:
         check_host(host.store, Mode.TEST)

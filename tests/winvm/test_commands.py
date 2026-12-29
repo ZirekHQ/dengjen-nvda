@@ -473,9 +473,10 @@ def stop_handler():
         signal.signal(number, handler)
 
 
-def _signal_during_kill(guest, monkeypatch, number):
+def _signal_during_kill(guest, monkeypatch, *numbers):
     def kill():
-        signal.raise_signal(number)
+        for number in numbers:
+            signal.raise_signal(number)
         guest.kill()
 
     monkeypatch.setattr(commands.container, "kill", kill)
@@ -499,15 +500,37 @@ def test_stop_signal_during_the_cleanup_takes_effect_after_it(
     assert not ctx.store.run.exists()
 
 
-def test_cleanup_under_nohup_ignores_a_closed_terminal(
+def test_closed_terminal_under_nohup_does_not_hide_a_later_stop(
     ctx, guest, base, monkeypatch, stop_handler
 ):
     stop_handler(signal.SIGHUP, signal.SIG_IGN)
-    _signal_during_kill(guest, monkeypatch, signal.SIGHUP)
+    stop_handler(signal.SIGTERM, lambda received, _frame: sys.exit(128 + received))
+    _signal_during_kill(guest, monkeypatch, signal.SIGHUP, signal.SIGTERM)
 
-    down(ctx)
+    with pytest.raises(SystemExit) as stopped:
+        down(ctx)
 
+    assert stopped.value.code == 128 + signal.SIGTERM
     assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+
+
+def test_stop_signal_does_not_hide_a_failed_cleanup(
+    ctx, base, monkeypatch, stop_handler, capsys
+):
+    def kill():
+        signal.raise_signal(signal.SIGTERM)
+        raise WinvmError("docker rm did not answer")
+
+    stop_handler(signal.SIGTERM, lambda received, _frame: sys.exit(128 + received))
+    monkeypatch.setattr(commands.container, "kill", kill)
+
+    with pytest.raises(SystemExit) as stopped:
+        down(ctx)
+
+    assert stopped.value.code == 128 + signal.SIGTERM
+    assert "winvm: the cleanup failed: docker rm did not answer" in (
+        capsys.readouterr().err
+    )
 
 
 def test_destroy_reports_a_share_it_cannot_remove(ctx, guest, base, monkeypatch):

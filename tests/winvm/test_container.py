@@ -8,7 +8,6 @@ from scripts.winvm import container
 from scripts.winvm.container import (
     Mode,
     await_power_off,
-    engine_major,
     kill,
     run_args,
     running_mode,
@@ -188,12 +187,13 @@ def test_a_terminal_interrupt_does_not_reach_docker(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("answer", "major"), [("29.10.2\n", 29), ("27.5.1-ce\n", 27), ("dev\n", None)]
+    ("answer", "version"),
+    [("29.10.2\n", (29, 10, 2)), ("27.5.1-ce\n", (27, 5, 1)), ("dev\n", None)],
 )
-def test_engine_major_reads_the_server_version(docker, answer, major):
+def test_engine_version_reads_the_server_version(docker, answer, version):
     docker[1]["version"] = (0, answer, "")
 
-    assert engine_major() == major
+    assert container.engine_version() == version
 
 
 def test_missing_docker_is_an_expected_failure(monkeypatch):

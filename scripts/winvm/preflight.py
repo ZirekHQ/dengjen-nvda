@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from scripts.winvm.container import Mode, engine_major
+from scripts.winvm.container import Mode, engine_version
 from scripts.winvm.manifest import WinvmError
 from scripts.winvm.store import Store
 
@@ -16,7 +16,8 @@ KVM = Path("/dev/kvm")
 BUILD_DISK_GIB = 40
 RUN_DISK_GIB = 10
 MEMORY_GIB = 6
-DOCKER_MAJOR = 28
+# Older engines have CVE-2025-54388 or publish loopback ports to the local network.
+DOCKER_VERSION = (28, 3, 3)
 TOOLS = ("docker", "git", "qemu-img", "uv")
 
 
@@ -60,10 +61,11 @@ def _cpu_pressure() -> float | None:
 
 def _require_safe_docker() -> None:
     """Refuse an engine that lets the local network reach ports published on loopback."""
-    major = engine_major()
-    if major is None or major < DOCKER_MAJOR:
+    version = engine_version()
+    if version is None or version < DOCKER_VERSION:
+        needed = ".".join(map(str, DOCKER_VERSION))
         raise WinvmError(
-            f"Docker Engine {DOCKER_MAJOR} or newer is needed; an older one shows the guest to the local network"
+            f"Docker Engine {needed} or newer is needed; an older one can show the guest to the local network"
         )
 
 
