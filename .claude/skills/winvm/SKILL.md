@@ -29,7 +29,7 @@ python3 -m scripts.winvm destroy [--iso]              # delete the guest and its
 - `up` builds the base when there is none. `test` refuses without a base.
 - `up` shows the guest's screen at `http://127.0.0.1:8006`. The host cannot send it
   jobs, and `test` refuses until `down`.
-- A path inside the suite's directory replaces the whole suite: `test unit tests/test_aio.py`.
+- A path inside the suite's directory replaces the whole suite: `test unit tests/test_async_engine.py`.
   Put it first or after a short option; after a long option such as `--deselect` it counts as
   that option's value.
 - Uncommitted and untracked files run too, so a throwaway probe test needs no commit.
@@ -58,9 +58,8 @@ A code 2 without a `winvm:` line comes from pytest (a collection error or an int
 
 A failed or interrupted `rebuild` keeps the old base.
 
-When a test in `tests/winvm/test_manifest.py` says that the guest lock misses a package,
-`requirements-test*.txt` changed. Run the `uv pip compile` command from the head of
-`scripts/winvm/guest/requirements.lock`, then `rebuild`.
+When a unit test asks to regenerate `scripts/winvm/guest/requirements.lock`, a pin in
+`requirements-test*.txt` changed. Run the `uv pip compile` command from the head of that file, then `rebuild`.
 
 ## Results
 
