@@ -127,7 +127,7 @@ def _session(ctx: Context) -> Iterator[None]:
 
 
 def _clear_orphan(ctx: Context) -> None:
-    """Remove a dead session's guest; a live session would hold the lock."""
+    """Remove a dead session's guest, but refuse an `up` guest; a live session would hold the lock."""
     if container.running_mode() is Mode.UP:
         raise WinvmError("a guest started with `up` is running; run `down` first")
     _discard_run(ctx)

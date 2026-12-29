@@ -65,7 +65,7 @@ SUITES = {
 
 
 def pytest_args(suite: Suite, extra: Sequence[str]) -> str:
-    """Return pytest's argument file, which keeps arguments away from batch quoting."""
+    """Return the text of pytest's argument file, which keeps arguments away from batch quoting."""
     targets = () if _selects_paths(suite, extra) else suite.targets
     return "".join(f"{argument}\n" for argument in (*targets, *extra))
 
