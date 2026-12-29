@@ -99,7 +99,7 @@ def _link(path):
     [
         _link,
         lambda path: path.mkdir(),
-        os.mkfifo,
+        lambda path: os.mkfifo(path),
         lambda path: path.write_bytes(b"0" * 100),
         lambda path: path.write_bytes(b"ok"),
         lambda path: path.write_bytes(b""),

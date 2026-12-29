@@ -29,7 +29,8 @@ reg add %POLICY% /v EnableLUA /t REG_DWORD /d 1 /f >> %LOG% 2>&1 || goto fail
 reg add %POLICY% /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f >> %LOG% 2>&1 || goto fail
 
 set STEP=runner
-reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinvmRunner /t REG_SZ /d "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\OEM\runner.ps1" /f >> %LOG% 2>&1 || goto fail
+rem NVDA monitors a focused console from another thread, which breaks the test kit's configuration snapshot.
+reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v WinvmRunner /t REG_SZ /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\OEM\runner.ps1" /f >> %LOG% 2>&1 || goto fail
 
 set RESULT=OK
 rem The delay lets Windows finish its first-start work before the base is closed.
