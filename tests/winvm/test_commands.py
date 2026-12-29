@@ -273,7 +273,7 @@ def test_unfinished_job_leaves_no_older_log(ctx, guest, base, command):
     assert not (ctx.store.root / "last.log").exists()
 
 
-@pytest.mark.parametrize("code", [90, 91, 92])
+@pytest.mark.parametrize("code", [90, 91, 92, 93])
 def test_guest_setup_failure_is_not_a_pytest_result(ctx, guest, base, code):
     guest.exit_code = code
 

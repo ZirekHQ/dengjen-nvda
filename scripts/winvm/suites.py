@@ -30,7 +30,7 @@ copy /y \\host.lan\Data\args.txt C:\work\args.txt >nul || exit /b 92
 C:\venv\Scripts\python.exe -m pytest @C:\work\args.txt
 exit /b %ERRORLEVEL%
 """
-SETUP_CODES = (90, 91, 92)
+SETUP_CODES = (90, 91, 92, 93)
 PATH_OPTIONS = (
     "-c",
     "--basetemp",
