@@ -146,6 +146,10 @@ def delete_base(store: Store) -> None:
         _remove(path)
 
 
+def delete_building(store: Store) -> None:
+    _remove(store.building)
+
+
 def delete_iso(store: Store) -> None:
     _remove(store.iso)
 

@@ -35,8 +35,12 @@ class FakeGuest:
         self.start_error = None
         self.power_off_error = None
         self.leaves_marker = True
+        self.dead_container = False
 
     def start(self, args):
+        if self.mode or self.dead_container:
+            raise WinvmError("the container name is already in use")
+        self.dead_container = bool(self.start_error or self.crashes)
         if self.start_error:
             raise WinvmError(self.start_error)
         self.mode = Mode(
@@ -75,6 +79,7 @@ class FakeGuest:
 
     def kill(self):
         self.mode = None
+        self.dead_container = False
 
     def await_power_off(self, _timeout_s):
         if self.power_off_error:
@@ -253,7 +258,29 @@ def test_cleanup_after_a_guest_crash(ctx, guest, base):
     with pytest.raises(WinvmError, match="stopped"):
         run_suite(ctx, "unit", [])
 
+    assert not guest.dead_container
     assert not ctx.store.run.exists()
+
+
+@pytest.mark.parametrize("command", [rebuild, lambda ctx: run_suite(ctx, "unit", [])])
+def test_unfinished_job_leaves_no_older_log(ctx, guest, base, command):
+    (ctx.store.root / "last.log").write_text("2000 passed")
+    guest.start_error = "port is already allocated"
+
+    with pytest.raises(WinvmError):
+        command(ctx)
+
+    assert not (ctx.store.root / "last.log").exists()
+
+
+@pytest.mark.parametrize("code", [90, 91, 92])
+def test_guest_setup_failure_is_not_a_pytest_result(ctx, guest, base, code):
+    guest.exit_code = code
+
+    with pytest.raises(WinvmError, match=f"code {code}"):
+        run_suite(ctx, "unit", [])
+
+    assert guest.mode is None
 
 
 def test_cleanup_after_a_failed_start(ctx, guest, base):
@@ -262,6 +289,7 @@ def test_cleanup_after_a_failed_start(ctx, guest, base):
     with pytest.raises(WinvmError, match="port is already allocated"):
         run_suite(ctx, "unit", [])
 
+    assert not guest.dead_container
     assert not ctx.store.run.exists()
 
 
@@ -317,7 +345,18 @@ def test_failed_rebuild_keeps_the_old_base(ctx, guest, base, problem, value):
         rebuild(ctx)
 
     assert (ctx.store.base / "data.qcow2").read_bytes() == b"old"
+    assert not ctx.store.building.exists()
     assert guest.mode is None
+
+
+@pytest.mark.parametrize("command", [up, down, lambda ctx: run_suite(ctx, "unit", [])])
+def test_next_command_deletes_the_disk_of_a_killed_rebuild(ctx, guest, base, command):
+    ctx.store.building.mkdir()
+    guest.mode = Mode.BUILD
+
+    command(ctx)
+
+    assert not ctx.store.building.exists()
 
 
 def test_failed_download_keeps_the_old_base(ctx, guest, base, monkeypatch):
@@ -410,6 +449,16 @@ def test_expected_errors_exit_2_without_a_traceback(
     error = capsys.readouterr().err
     assert error.startswith("winvm: ")
     assert "Traceback" not in error
+
+
+def test_host_failure_is_not_a_failed_test(monkeypatch, capsys):
+    def full_disk(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(commands, "test", full_disk)
+
+    assert main(["test", "unit"]) == 2
+    assert "No space left on device" in capsys.readouterr().err
 
 
 def test_command_line_passes_pytest_options_through(guest, base, monkeypatch, tmp_path):

@@ -11,7 +11,8 @@ and `scripts/winvm/guest/` pin.
 
 ## Run
 
-Run from the root of the checkout under test. The host needs Docker, `/dev/kvm` and `uv`.
+Run from the root of the checkout under test. The host needs `/dev/kvm`,
+`docker`, `git`, `qemu-img` and `uv`.
 
 ```bash
 python3 -m scripts.winvm rebuild                      # build or replace the base, about 16 minutes
@@ -28,10 +29,14 @@ python3 -m scripts.winvm destroy [--iso]              # delete the guest and its
 - `up` builds the base when there is none. `test` refuses without a base.
 - `up` shows the guest's screen at `http://127.0.0.1:8006`. The host cannot send it
   jobs, and `test` refuses until `down`.
+- A path inside the suite's directory replaces the whole suite: `test unit tests/test_aio.py`.
+  Put it first or after a short option; after a long option such as `--deselect` it counts as
+  that option's value.
 - Uncommitted and untracked files run too, so a throwaway probe test needs no commit.
 - `test` fetches the pinned binaries and builds the add-on bundle first. It deletes older
   `dengjen_neural_voices-*.nvda-addon` files in the checkout's root.
-- All data is in `~/.local/share/dengjen-winvm/`. The guest's last output is `last.log` there.
+- All data is in `~/.local/share/dengjen-winvm/`. The last job's output is `last.log`
+  there; a job that did not finish leaves no `last.log`.
 
 ## Exit codes
 
@@ -52,6 +57,10 @@ A code 2 without a `winvm:` line comes from pytest (a collection error or an int
   download files may fail until a `rebuild` with a network.
 
 A failed or interrupted `rebuild` keeps the old base.
+
+When a test in `tests/winvm/test_manifest.py` says that the guest lock misses a package,
+`requirements-test*.txt` changed. Run the `uv pip compile` command from the head of
+`scripts/winvm/guest/requirements.lock`, then `rebuild`.
 
 ## Results
 

@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx = commands.Context(load(), store, WINVM_DIR.parents[1], today)
     try:
         return _dispatch(options, extra, ctx)
-    except WinvmError as error:
+    except (WinvmError, OSError) as error:
         print(f"winvm: {error}", file=sys.stderr)
         return 2
 

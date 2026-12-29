@@ -136,6 +136,25 @@ def test_pytest_arguments_travel_one_per_line():
     assert pytest_args(SUITES["e2e"], ["-k", "a or b"]) == "tests_e2e/\n-k\na or b\n"
 
 
+@pytest.mark.parametrize(
+    ("suite", "extra", "expected"),
+    [
+        ("e2e", ["tests_e2e/test_a.py"], ["tests_e2e/test_a.py"]),
+        ("unit", ["-x", "tests/test_a.py::test_b"], ["-x", "tests/test_a.py::test_b"]),
+        ("unit", ["tests_gui/test_a.py"], ["tests/", "tests_gui/test_a.py"]),
+        ("unit", ["-k", "tests"], ["tests/", "-k", "tests"]),
+        (
+            "unit",
+            ["--deselect", "tests/test_a.py::test_b"],
+            ["tests/", "--deselect", "tests/test_a.py::test_b"],
+        ),
+    ],
+    ids=["file", "test", "other-suite", "keyword", "option-value"],
+)
+def test_a_path_inside_the_suite_replaces_the_whole_suite(suite, extra, expected):
+    assert pytest_args(SUITES[suite], extra).splitlines() == expected
+
+
 def test_job_separates_setup_failures_from_pytest_failures():
     setup, _, rest = JOB_SCRIPT.partition("-m pytest")
 

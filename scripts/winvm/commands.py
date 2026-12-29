@@ -23,6 +23,7 @@ from scripts.winvm.store import (
     BaseInfo,
     Store,
     delete_base,
+    delete_building,
     delete_iso,
     delete_run,
     prepare_run,
@@ -62,7 +63,7 @@ def up(ctx: Context) -> None:
         if container.running_mode() is Mode.UP:
             _say("the guest already runs")
             return
-        container.kill()
+        _discard_run(ctx)
         if read_base(ctx.store) is None:
             _build(ctx)
         _check_base(ctx)
@@ -80,7 +81,7 @@ def up(ctx: Context) -> None:
 def test(ctx: Context, suite_name: str, extra: Sequence[str]) -> int:
     suite = suites.SUITES[suite_name]
     with _session(ctx):
-        _clear_orphan()
+        _clear_orphan(ctx)
         if read_base(ctx.store) is None:
             raise WinvmError("there is no base; run `rebuild` first")
         _check_base(ctx)
@@ -92,6 +93,8 @@ def test(ctx: Context, suite_name: str, extra: Sequence[str]) -> int:
             code = _run_job(ctx, Mode.TEST, suites.JOB_SCRIPT, files, suite.timeout_s)
         finally:
             _discard_run(ctx)
+    if code in suites.SETUP_CODES:
+        raise WinvmError(f"the guest could not prepare the tests (code {code})")
     return code if 0 <= code <= 255 else 1
 
 
@@ -102,7 +105,7 @@ def down(ctx: Context) -> None:
 
 def rebuild(ctx: Context) -> None:
     with _session(ctx):
-        _clear_orphan()
+        _clear_orphan(ctx)
         _build(ctx)
 
 
@@ -123,16 +126,18 @@ def _session(ctx: Context) -> Iterator[None]:
         yield
 
 
-def _clear_orphan() -> None:
+def _clear_orphan(ctx: Context) -> None:
     """Remove a dead session's guest; a live session would hold the lock."""
     if container.running_mode() is Mode.UP:
         raise WinvmError("a guest started with `up` is running; run `down` first")
-    container.kill()
+    _discard_run(ctx)
 
 
 def _discard_run(ctx: Context) -> None:
+    """Remove the guest and every disk except the base."""
     container.kill()
     delete_run(ctx.store)
+    delete_building(ctx.store)
 
 
 def _check_base(ctx: Context) -> None:
@@ -156,6 +161,7 @@ def _run_job(
 ) -> int:
     if mode is not Mode.BUILD:
         prepare_run(ctx.store)
+    _log_path(ctx).unlink(missing_ok=True)
     job_id = jobs.submit(ctx.store, script, files)
     container.start(container.run_args(ctx.manifest, ctx.store, mode, install=False))
     code = jobs.wait(ctx.store, job_id, timeout_s, container.is_running)
@@ -181,9 +187,9 @@ def _build(ctx: Context) -> None:
     try:
         _install(ctx)
         _verify(ctx)
+        promote(ctx.store, BaseInfo(fingerprint(), ctx.today))
     finally:
-        container.kill()
-    promote(ctx.store, BaseInfo(fingerprint(), ctx.today))
+        _discard_run(ctx)
     _say("the base is ready")
 
 
@@ -209,6 +215,7 @@ def _collect_inputs(ctx: Context) -> None:
 def _install(ctx: Context) -> None:
     _say("installing Windows; this takes about 15 minutes")
     reset_dir(ctx.store.building)
+    _log_path(ctx).unlink(missing_ok=True)
     jobs.clear_share(ctx.store)
     container.start(
         container.run_args(ctx.manifest, ctx.store, Mode.BUILD, install=True)

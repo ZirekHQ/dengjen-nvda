@@ -30,6 +30,7 @@ copy /y \\host.lan\Data\args.txt C:\work\args.txt >nul || exit /b 92
 C:\venv\Scripts\python.exe -m pytest @C:\work\args.txt
 exit /b %ERRORLEVEL%
 """
+SETUP_CODES = (90, 91, 92)
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,17 @@ SUITES = {
 
 def pytest_args(suite: Suite, extra: Sequence[str]) -> str:
     """Return pytest's argument file, which keeps arguments away from batch quoting."""
-    return "".join(f"{argument}\n" for argument in (*suite.targets, *extra))
+    targets = () if _selects_paths(suite, extra) else suite.targets
+    return "".join(f"{argument}\n" for argument in (*targets, *extra))
+
+
+def _selects_paths(suite: Suite, extra: Sequence[str]) -> bool:
+    """Tell whether `extra` names a path in the suite; a word after a long option is its value."""
+    roots = tuple(f"{target.split('/')[0]}/" for target in suite.targets)
+    return any(
+        argument.startswith(roots) and not previous.startswith("--")
+        for previous, argument in zip(("", *extra), extra)
+    )
 
 
 def build_bundle(repo: Path) -> Path:

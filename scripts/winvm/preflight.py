@@ -15,9 +15,13 @@ KVM = Path("/dev/kvm")
 BUILD_DISK_GIB = 40
 RUN_DISK_GIB = 10
 MEMORY_GIB = 6
+TOOLS = ("docker", "git", "qemu-img", "uv")
 
 
 def check_host(store: Store, mode: Mode) -> None:
+    missing = [tool for tool in TOOLS if shutil.which(tool) is None]
+    if missing:
+        raise WinvmError(f"install {', '.join(missing)} on this host first")
     if not os.access(KVM, os.R_OK | os.W_OK):
         raise WinvmError(f"this account cannot use {KVM}")
     needed = BUILD_DISK_GIB if mode is Mode.BUILD else RUN_DISK_GIB

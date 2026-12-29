@@ -27,7 +27,14 @@ def host(tmp_path, monkeypatch):
     )
     kvm = tmp_path / "kvm"
     kvm.touch()
-    state = SimpleNamespace(proc=proc, kvm=kvm, free=100 * GIB, store=Store(tmp_path))
+    state = SimpleNamespace(
+        proc=proc, kvm=kvm, free=100 * GIB, store=Store(tmp_path), missing=None
+    )
+    monkeypatch.setattr(
+        preflight.shutil,
+        "which",
+        lambda tool: None if tool == state.missing else f"/usr/bin/{tool}",
+    )
     monkeypatch.setattr(preflight, "PROC", proc)
     monkeypatch.setattr(preflight, "KVM", kvm)
     monkeypatch.setattr(
@@ -73,6 +80,14 @@ def test_a_running_vmware_guest_is_refused(host):
 
     with pytest.raises(WinvmError, match="VMware"):
         check_host(host.store, Mode.UP)
+
+
+@pytest.mark.parametrize("tool", ["docker", "git", "qemu-img", "uv"])
+def test_missing_host_tool_is_refused_before_the_build(host, tool):
+    host.missing = tool
+
+    with pytest.raises(WinvmError, match=tool):
+        check_host(host.store, Mode.BUILD)
 
 
 def test_missing_kvm_is_refused(host):
