@@ -64,8 +64,13 @@ def _stop(signum: int, _frame: object) -> None:
     sys.exit(128 + signum)
 
 
-if __name__ == "__main__":
-    # The default action would end Python without the cleanup that removes the guest.
+def handle_stop_signals() -> None:
+    """Run the cleanup that removes the guest on a stop signal; `nohup` keeps its effect."""
     signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGHUP, _stop)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, _stop)
+
+
+if __name__ == "__main__":
+    handle_stop_signals()
     sys.exit(main())

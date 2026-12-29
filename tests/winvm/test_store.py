@@ -85,6 +85,24 @@ def test_read_base_is_none_without_a_base(store):
     assert read_base(store) is None
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        "",
+        "[]",
+        '{"installed": "2026-12-28"}',
+        '{"fingerprint": "a", "installed": "x"}',
+    ],
+    ids=["empty", "not-an-object", "missing-field", "bad-date"],
+)
+def test_a_damaged_base_record_names_the_repair(store, record):
+    store.base.mkdir(parents=True)
+    (store.base / "winvm-base.json").write_text(record, encoding="utf-8")
+
+    with pytest.raises(WinvmError, match="winvm-base.json is damaged.*rebuild"):
+        read_base(store)
+
+
 def test_recover_restores_base_after_a_kill_between_the_two_renames(store):
     _fill(store.root / "base.old", b"old")
 

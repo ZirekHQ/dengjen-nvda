@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from scripts.winvm.manifest import Download, WinvmError
@@ -54,11 +56,30 @@ def fetch_wheels(lock: Path, dest: Path) -> None:
     """Fill `dest` with every wheel of the lock; a complete cache needs no network."""
     if _has_every_wheel(lock, dest):
         return
-    reset_dir(dest)
-    argv = [*PIP_DOWNLOAD, "-r", str(lock), "-d", str(dest)]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise WinvmError(f"cannot download the guest packages: {result.stderr.strip()}")
+    with _replaced_on_success(dest):
+        argv = [*PIP_DOWNLOAD, "-r", str(lock), "-d", str(dest)]
+        result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        if result.returncode:
+            raise WinvmError(
+                f"cannot download the guest packages: {result.stderr.strip()}"
+            )
+
+
+@contextmanager
+def _replaced_on_success(directory: Path) -> Iterator[None]:
+    """Give the body an empty `directory`; bring the old content back if the body fails."""
+    old = directory.with_name(f"{directory.name}.old")
+    reset_dir(old)
+    if directory.exists():
+        directory.replace(old)
+    directory.mkdir(parents=True)
+    try:
+        yield
+    except BaseException:
+        shutil.rmtree(directory)
+        old.replace(directory)
+        raise
+    shutil.rmtree(old)
 
 
 def _has_every_wheel(lock: Path, dest: Path) -> bool:

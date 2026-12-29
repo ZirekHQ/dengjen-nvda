@@ -79,8 +79,11 @@ def read_base(store: Store) -> BaseInfo | None:
     path = store.base / BASE_INFO
     if not path.is_file():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return BaseInfo(data["fingerprint"], date.fromisoformat(data["installed"]))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return BaseInfo(data["fingerprint"], date.fromisoformat(data["installed"]))
+    except (ValueError, KeyError, TypeError) as error:
+        raise WinvmError(f"{BASE_INFO} is damaged; run `rebuild`") from error
 
 
 def promote(store: Store, info: BaseInfo) -> None:

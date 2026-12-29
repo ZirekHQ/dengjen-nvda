@@ -114,6 +114,24 @@ def test_missing_or_changed_wheel_starts_a_download_into_an_empty_directory(
     assert pip[0][-4:] == ["-r", str(lock), "-d", str(wheels)]
 
 
+def test_failed_wheel_download_keeps_the_cached_wheels(lock, monkeypatch, tmp_path):
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    (wheels / "one.whl").write_bytes(CONTENT)
+
+    def fail(*_args, **_kwargs):
+        (wheels / "partial.whl").write_bytes(b"partial")
+        return subprocess.CompletedProcess([], 1, "", "no network")
+
+    monkeypatch.setattr(downloads.subprocess, "run", fail)
+
+    with pytest.raises(WinvmError, match="no network"):
+        fetch_wheels(lock, wheels)
+
+    assert [path.name for path in wheels.iterdir()] == ["one.whl"]
+    assert not (tmp_path / "wheels.old").exists()
+
+
 def test_failed_wheel_download_carries_its_reason(lock, monkeypatch, tmp_path):
     failed = subprocess.CompletedProcess([], 1, "", "HASHES DO NOT MATCH")
     monkeypatch.setattr(downloads.subprocess, "run", lambda *_args, **_kwargs: failed)
