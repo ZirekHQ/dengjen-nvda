@@ -30,13 +30,13 @@ python3 -m scripts.winvm destroy [--iso]              # delete the guest and its
 - `up` shows the guest's screen at `http://127.0.0.1:8006`. The host cannot send it
   jobs, and `test` refuses until `down`.
 - A path inside the suite's directory replaces the whole suite: `test unit tests/test_async_engine.py`.
-  Put it first or after a short option; after a long option such as `--deselect` it counts as
-  that option's value.
+  A path that is the value of an option such as `--deselect` or `--ignore` does not.
 - Uncommitted and untracked files run too, so a throwaway probe test needs no commit.
 - `test` fetches the pinned binaries and builds the add-on bundle first. It deletes older
   `dengjen_neural_voices-*.nvda-addon` files in the checkout's root.
 - All data is in `~/.local/share/dengjen-winvm/`. The last job's output is `last.log`
-  there; a job that did not finish leaves no `last.log`.
+  there; a job that did not finish leaves no `last.log`. A run that stops before its job
+  starts keeps the older one.
 
 ## Exit codes
 

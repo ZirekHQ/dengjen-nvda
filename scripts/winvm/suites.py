@@ -31,6 +31,19 @@ C:\venv\Scripts\python.exe -m pytest @C:\work\args.txt
 exit /b %ERRORLEVEL%
 """
 SETUP_CODES = (90, 91, 92)
+PATH_OPTIONS = (
+    "-c",
+    "--basetemp",
+    "--config-file",
+    "--confcutdir",
+    "--deselect",
+    "--ignore",
+    "--ignore-glob",
+    "--junit-xml",
+    "--junitxml",
+    "--log-file",
+    "--rootdir",
+)
 
 
 @dataclass(frozen=True)
@@ -58,10 +71,10 @@ def pytest_args(suite: Suite, extra: Sequence[str]) -> str:
 
 
 def _selects_paths(suite: Suite, extra: Sequence[str]) -> bool:
-    """Tell whether `extra` names a path in the suite; a word after a long option is its value."""
+    """Tell whether `extra` names a path in the suite that is not an option's value."""
     roots = tuple(f"{target.split('/')[0]}/" for target in suite.targets)
     return any(
-        argument.startswith(roots) and not previous.startswith("--")
+        argument.removeprefix("./").startswith(roots) and previous not in PATH_OPTIONS
         for previous, argument in zip(("", *extra), extra)
     )
 

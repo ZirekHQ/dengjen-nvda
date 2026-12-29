@@ -148,8 +148,22 @@ def test_pytest_arguments_travel_one_per_line():
             ["--deselect", "tests/test_a.py::test_b"],
             ["tests/", "--deselect", "tests/test_a.py::test_b"],
         ),
+        ("unit", ["-c", "tests/a.ini"], ["tests/", "-c", "tests/a.ini"]),
+        ("unit", ["--tb=short", "tests/test_a.py"], ["--tb=short", "tests/test_a.py"]),
+        ("unit", ["--lf", "tests/test_a.py"], ["--lf", "tests/test_a.py"]),
+        ("unit", ["./tests/test_a.py"], ["./tests/test_a.py"]),
     ],
-    ids=["file", "test", "other-suite", "keyword", "option-value"],
+    ids=[
+        "file",
+        "test",
+        "other-suite",
+        "keyword",
+        "option-value",
+        "short-option-value",
+        "after-attached-value",
+        "after-flag",
+        "dot-prefix",
+    ],
 )
 def test_a_path_inside_the_suite_replaces_the_whole_suite(suite, extra, expected):
     assert pytest_args(SUITES[suite], extra).splitlines() == expected
