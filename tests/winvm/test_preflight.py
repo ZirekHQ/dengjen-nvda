@@ -28,8 +28,14 @@ def host(tmp_path, monkeypatch):
     kvm = tmp_path / "kvm"
     kvm.touch()
     state = SimpleNamespace(
-        proc=proc, kvm=kvm, free=100 * GIB, store=Store(tmp_path), missing=None
+        proc=proc,
+        kvm=kvm,
+        free=100 * GIB,
+        store=Store(tmp_path),
+        missing=None,
+        engine=29,
     )
+    monkeypatch.setattr(preflight, "engine_major", lambda: state.engine, raising=False)
     monkeypatch.setattr(
         preflight.shutil,
         "which",
@@ -88,6 +94,19 @@ def test_missing_host_tool_is_refused_before_the_build(host, tool):
 
     with pytest.raises(WinvmError, match=tool):
         check_host(host.store, Mode.BUILD)
+
+
+@pytest.mark.parametrize(
+    ("major", "refused"), [(27, True), (None, True), (28, False), (29, False)]
+)
+def test_docker_that_exposes_loopback_ports_is_refused(host, major, refused):
+    host.engine = major
+
+    if refused:
+        with pytest.raises(WinvmError, match="Docker Engine 28"):
+            check_host(host.store, Mode.TEST)
+    else:
+        check_host(host.store, Mode.TEST)
 
 
 def test_missing_kvm_is_refused(host):

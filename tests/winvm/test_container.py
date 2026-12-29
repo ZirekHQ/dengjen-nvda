@@ -8,6 +8,7 @@ from scripts.winvm import container
 from scripts.winvm.container import (
     Mode,
     await_power_off,
+    engine_major,
     kill,
     run_args,
     running_mode,
@@ -154,6 +155,45 @@ def test_docker_failure_carries_its_reason(docker):
 
     with pytest.raises(WinvmError, match="port is already allocated"):
         start(["docker", "run"])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [running_mode, kill, lambda: await_power_off(1), lambda: start(["docker", "run"])],
+    ids=["ps", "kill", "inspect", "run"],
+)
+def test_docker_that_never_answers_is_an_expected_failure(monkeypatch, call):
+    def hang(argv, *, timeout=None, **_kwargs):
+        assert timeout, f"no time limit for {argv}"
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(container.subprocess, "run", hang)
+
+    with pytest.raises(WinvmError, match="did not answer"):
+        call()
+
+
+def test_a_terminal_interrupt_does_not_reach_docker(monkeypatch):
+    seen = {}
+
+    def run(argv, **options):
+        seen.update(options)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(container.subprocess, "run", run)
+
+    kill()
+
+    assert seen["start_new_session"] is True
+
+
+@pytest.mark.parametrize(
+    ("answer", "major"), [("29.10.2\n", 29), ("27.5.1-ce\n", 27), ("dev\n", None)]
+)
+def test_engine_major_reads_the_server_version(docker, answer, major):
+    docker[1]["version"] = (0, answer, "")
+
+    assert engine_major() == major
 
 
 def test_missing_docker_is_an_expected_failure(monkeypatch):

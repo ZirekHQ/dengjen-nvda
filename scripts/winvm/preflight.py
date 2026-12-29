@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from scripts.winvm.container import Mode
+from scripts.winvm.container import Mode, engine_major
 from scripts.winvm.manifest import WinvmError
 from scripts.winvm.store import Store
 
@@ -16,6 +16,7 @@ KVM = Path("/dev/kvm")
 BUILD_DISK_GIB = 40
 RUN_DISK_GIB = 10
 MEMORY_GIB = 6
+DOCKER_MAJOR = 28
 TOOLS = ("docker", "git", "qemu-img", "uv")
 
 
@@ -23,6 +24,7 @@ def check_host(store: Store, mode: Mode) -> None:
     missing = [tool for tool in TOOLS if shutil.which(tool) is None]
     if missing:
         raise WinvmError(f"install {', '.join(missing)} on this host first")
+    _require_safe_docker()
     if not os.access(KVM, os.R_OK | os.W_OK):
         raise WinvmError(f"this account cannot use {KVM}")
     needed = BUILD_DISK_GIB if mode is Mode.BUILD else RUN_DISK_GIB
@@ -54,6 +56,15 @@ def _cpu_pressure() -> float | None:
         return None
     found = re.search(r"^some .*?avg60=([\d.]+)", text, re.MULTILINE)
     return float(found[1]) if found else None
+
+
+def _require_safe_docker() -> None:
+    """Refuse an engine that lets the local network reach ports published on loopback."""
+    major = engine_major()
+    if major is None or major < DOCKER_MAJOR:
+        raise WinvmError(
+            f"Docker Engine {DOCKER_MAJOR} or newer is needed; an older one shows the guest to the local network"
+        )
 
 
 def _require(what: str, free_bytes: int, needed_gib: int) -> None:

@@ -1,5 +1,6 @@
 """Docker container that runs the disposable Windows guest."""
 
+import re
 import subprocess
 import time
 from enum import StrEnum
@@ -11,6 +12,9 @@ NAME = "dengjen-winvm"
 LABEL = "dengjen-winvm=test-guest"
 MODE_LABEL = "dengjen-winvm.mode"
 POLL_S = 1.0
+ANSWER_S = 120
+# The first start also downloads the container image.
+START_S = 1800
 
 
 class Mode(StrEnum):
@@ -63,7 +67,7 @@ def _mounts(manifest: Manifest, store: Store, mode: Mode, install: bool) -> list
 
 
 def start(args: list[str]) -> None:
-    _run(args)
+    _run(args, START_S)
 
 
 def running_mode() -> Mode | None:
@@ -82,6 +86,12 @@ def running_mode() -> Mode | None:
 
 def is_running() -> bool:
     return running_mode() is not None
+
+
+def engine_major() -> int | None:
+    version = _run(["docker", "version", "-f", "{{.Server.Version}}"])
+    found = re.match(r"(\d+)\.", version)
+    return int(found[1]) if found else None
 
 
 def kill() -> None:
@@ -112,11 +122,23 @@ def _state() -> list[str]:
     ).split()
 
 
-def _run(argv: list[str]) -> str:
+def _run(argv: list[str], timeout_s: float = ANSWER_S) -> str:
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        # In its own session, docker does not get the Ctrl-C that stops this tool.
+        result = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_s,
+            start_new_session=True,
+        )
     except OSError as error:
         raise WinvmError(f"cannot start docker: {error}") from error
+    except subprocess.TimeoutExpired as error:
+        raise WinvmError(
+            f"docker {argv[1]} did not answer within {timeout_s:.0f} s"
+        ) from error
     if result.returncode:
         raise WinvmError(f"docker {argv[1]} failed: {result.stderr.strip()}")
     return result.stdout
