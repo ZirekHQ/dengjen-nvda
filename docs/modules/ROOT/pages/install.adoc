@@ -2,6 +2,8 @@
 
 You need NVDA 2026.1 or later, and an internet connection to download the add-on and a voice. Speaking works without one.
 
+The speech engine also needs the Microsoft Visual C++ Redistributable, which most Windows computers already have. If it is missing, the add-on shows a message with the download. Install it, then restart NVDA. The xref:index.adoc[overview] has the link and the full requirements.
+
 == From NVDA's Add-on Store
 
 . Open the NVDA menu with kbd:[NVDA+N], then choose *Tools* and *Add-on Store*.
