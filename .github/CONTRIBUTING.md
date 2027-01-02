@@ -161,14 +161,20 @@ version.
    `new_tag` blank. It computes the next semver version from Conventional Commit subjects merged
    since the last `vX.Y.Z` tag (`fix:`/etc → patch, `feat:` → minor, `!`/`BREAKING CHANGE:` →
    major, only docs/chore/style/refactor/test since the last tag means no release) and opens a PR
-   bumping `buildVars.py`.
-2. Review and merge that PR. **This is the release gate** — merging it releases the version in the
+   bumping `buildVars.py`. For a new minor or major series it also replaces
+   `.github/release-highlights.md` with a draft: the features and breaking changes since the last
+   release.
+2. If that file is a draft, turn it into one to four highlights for people who use the add-on, and
+   delete the DRAFT comment. The `test` check fails until you do. A patch release keeps the
+   highlights of its series.
+3. Review and merge that PR. **This is the release gate** — merging it releases the version in the
    diff, with nothing further to confirm: [`release.yaml`](workflows/release.yaml) tags that merge
    commit `vX.Y.Z`, which calls [`build_addon.yaml`](workflows/build_addon.yaml) directly and
    publishes a GitHub Release with the `.nvda-addon`, the `.pot`, and notes from
    `gh release create --generate-notes` (scoped to the previous `vX.Y.Z(-beta.N)` tag) with the
-   SHA256 appended.
-3. **Direct-release override**: setting `new_tag` (and optionally `dry_run`) on **Prepare
+   SHA256 appended. The highlights go at the top, and the
+   [release highlights page](https://zirekhq.github.io/releases/) reads them from there.
+4. **Direct-release override**: setting `new_tag` (and optionally `dry_run`) on **Prepare
    release** skips `next-version.sh`, `bump-version.sh`, and the PR entirely, and hands off
    straight to `release.yaml` for the tag/publish given in `new_tag`. Because this bypasses the PR
    review that's normally the release gate, it requires approval on the `release` environment
