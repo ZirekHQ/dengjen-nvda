@@ -11,7 +11,7 @@ addon_info = AddonInfo(
     addon_description=_(
         """Adds fast, local neural text-to-speech voices to NVDA. Provides a synthesizer driver for Piper voice models via the dengjen engine, together with a voice manager for downloading and installing voices."""
     ),
-    addon_version="4.2.1",
+    addon_version="4.3.0",
     addon_changelog=_(
         "Updated the speech engine to Dengjen 6.0.1. "
         "Added a setting for the pause between sentences. "
