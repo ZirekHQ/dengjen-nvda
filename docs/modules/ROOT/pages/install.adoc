@@ -1,0 +1,31 @@
+= Install the add-on
+
+You need NVDA 2026.1 or later, and an internet connection to download the add-on and a voice. Speaking works without one.
+
+The speech engine also needs the Microsoft Visual C++ Redistributable, which most Windows computers already have. If it is missing, the add-on shows a message with the download. Install it, then restart NVDA. The xref:index.adoc[overview] has the link and the full requirements.
+
+== From NVDA's Add-on Store
+
+. Open the NVDA menu with kbd:[NVDA+N], then choose *Tools* and *Add-on Store*.
+. In the list of available add-ons, find *Dengjen Neural Voices* and install it.
+. Restart NVDA when it asks you to.
+
+You can also download the add-on from the https://github.com/ZirekHQ/dengjen-nvda/releases/latest[release page] and open the file while NVDA is running.
+
+== Add a voice
+
+The add-on comes without voices. After the restart it offers to download one:
+
+. Accept the offer, and the voice manager opens. To open it later, choose *Dengjen voice manager...* in the NVDA menu.
+. On the *Download* tab, choose your language in the *Language* list, then a voice. *Preview* plays a short sample.
+. Press *Download standard variant*.
+
+Voices with `low` or `medium` quality respond faster. The `fast` variant of a voice responds faster still, and sounds slightly less clear.
+
+== Start using it
+
+Press kbd:[NVDA+Ctrl+S] and choose *Dengjen Neural Voices* as your synthesiser. If a voice you just downloaded isn't listed, restart NVDA.
+
+If Dengjen is missing from the synthesiser list, see xref:troubleshooting.adoc[Troubleshooting].
+
+Next: xref:using.adoc[Voices and settings].

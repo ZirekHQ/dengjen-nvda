@@ -5,8 +5,8 @@ https://github.com/rhasspy/piper[Piper] voice models, which run entirely on your
 plus a voice manager for downloading and installing voices. An internet connection is needed to
 download voices, but not to speak with them.
 
-These pages are for developers. To install the add-on and use the voice manager, read the
-https://github.com/ZirekHQ/dengjen-nvda#installation[README].
+To start, xref:install.adoc[install the add-on], then read about its
+xref:using.adoc[voices and settings]. The pages under "Work on the add-on" are for developers.
 
 Piper is a fast, local neural text-to-speech system that sounds great and is optimised for
 low-end devices such as the Raspberry Pi. You can hear what the voices sound like on the

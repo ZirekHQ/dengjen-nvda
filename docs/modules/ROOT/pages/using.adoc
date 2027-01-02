@@ -1,0 +1,37 @@
+= Voices and settings
+
+== The voice manager
+
+To open it, choose *Dengjen voice manager...* in the NVDA menu.
+
+Download:: Lists the voices for the language you choose. You can play a sample before you download a voice. *Refresh voices list* fetches the list again.
+Installed:: Lists the voices you have. Here you can read a voice's model card, remove a voice, or install one from a `.tar.gz` or `.tgz` file. You can't remove the voice you are using, or the only voice you have.
+Kokoro:: Installs Kokoro, one large download (about 340 MB) with 54 presets in English, French, Spanish, Hindi, Italian, Japanese, Portuguese and Mandarin. The Japanese presets also need the dictionary from the same tab, and a restart of NVDA.
+
+If you used the older Sonata Neural Voices add-on, *Import voices from Sonata* on the *Installed* tab copies its voices.
+
+== Speech settings
+
+Open NVDA's speech settings with kbd:[NVDA+Ctrl+V] while *Dengjen Neural Voices* is your synthesiser.
+
+[cols="1,3",options="header"]
+|===
+|Setting |What it does
+
+|*Voice*
+|Your installed voices, with their language and quality.
+
+|*Variant*
+|Switches between the standard and fast build of the voice, if you installed both.
+
+|*Speaker*
+|Chooses the speaker in a voice that has several, such as Berfin and Renas in the Kurmanji voice.
+
+|*Rate* and *Rate boost*
+|With *Rate boost* on, the rate slider reaches much faster speech.
+
+|*Sentence pause*
+|Adds silence between sentences.
+|===
+
+The https://github.com/ZirekHQ/dengjen-nvda#voice-settings[README] describes the sliders that fine-tune how a voice sounds, and how to download voices from a mirror.
