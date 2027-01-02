@@ -18,6 +18,7 @@ def save_live_engine(world, port=50001, token="fake-token-SAVED"):
     process = FakeProcess({})
     world.globalVars.DENGJEN_GRPC_SERVER_PORT = port
     world.globalVars.GRPC_SERVER_PROCESS = process
+    world.globalVars.DENGJEN_GRPC_TLS_CERT = b"fake-saved-certificate"
     if token is not None:
         world.globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
     return process
@@ -138,6 +139,7 @@ def test_rule043_saved_process_that_exited_is_not_reused(vm, world):
 def test_rule043_saved_process_without_saved_port_is_not_reused(vm, world):
     process = FakeProcess({})
     world.globalVars.GRPC_SERVER_PROCESS = process
+    world.globalVars.DENGJEN_GRPC_TLS_CERT = b"fake-saved-certificate"
     vm.start_grpc_server()
     assert len(world.popen.instances) == 1
 

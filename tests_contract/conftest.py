@@ -24,6 +24,7 @@ from importing the module (and therefore `grpc`) during collection.
 
 import json
 import os
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -85,6 +86,19 @@ def _download_kokoro(install_dir):
         )
     config = json.dumps(build_kokoro_config(KOKORO_PRESETS))
     (install_dir / "config.json").write_text(config, encoding="utf-8")
+
+
+def install_as_user_voice(config_path):
+    """Copy a downloaded voice into the add-on's voice directory; return its config path.
+
+    The caller's NVDA stubs must be in place first.
+    """
+    from dengjen_neural_voices.const import DENGJEN_VOICES_BASE_DIR
+
+    source = Path(config_path).parent
+    target = Path(DENGJEN_VOICES_BASE_DIR, "voices", "contract", source.name)
+    shutil.copytree(source, target, dirs_exist_ok=True)
+    return str(target / Path(config_path).name)
 
 
 @pytest.fixture(scope="session")

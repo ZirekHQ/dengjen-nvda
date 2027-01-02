@@ -93,6 +93,7 @@ def test_rule045_reused_engine_without_token_builds_channel_without_interceptors
 ):
     world.globalVars.DENGJEN_GRPC_SERVER_PORT = 50001
     world.globalVars.GRPC_SERVER_PROCESS = FakeProcess({})
+    world.globalVars.DENGJEN_GRPC_TLS_CERT = b"fake-saved-certificate"
     init(vm)
     assert world.channels[0].interceptors is None
 

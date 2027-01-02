@@ -64,17 +64,19 @@ The `initialize()` coroutine does the following:
 . Calls `_reap_if_needed`, which looks for stale helpers (see below) unless a saved helper is still
 alive.
 . Calls `start_grpc_server()`.
-. Opens `grpc.aio.insecure_channel("127.0.0.1:<port>")`, the address the helper binds, with HTTP
-proxies disabled. An existing channel is reused only when it belongs to the running loop, the same
-port and the same token. Otherwise it is closed and replaced, because a `grpc.aio` channel is bound
-to the loop that created it and a new helper has a new token.
+. Opens `grpc.aio.secure_channel("127.0.0.1:<port>")`, the address the helper binds, with HTTP
+proxies disabled. The only trusted root is the certificate the helper printed at launch. An existing
+channel is reused only when it belongs to the running loop, the same port and the same token.
+Otherwise it is closed and replaced, because a `grpc.aio` channel is bound to the loop that created
+it and a new helper has a new token and certificate.
 
 == Starting the process
 
 `start_grpc_server()`:
 
-. Reuses the saved helper if it is still running. Its port and process object are kept in
-`globalVars`, which survives an NVDA in-process restart where this module's own globals do not.
+. Reuses the saved helper if it is still running and its certificate is saved. Its port, process
+object, token and certificate are kept in `globalVars`, which survives an NVDA in-process restart
+where this module's own globals do not.
 . Checks that `vcruntime140_1.dll` loads (`ctypes.WinDLL`). Without it the process would start and
 exit at once with a dialog nobody sees from inside NVDA, and the add-on would log a misleading
 "Connection refused". Instead the add-on logs the download URL, shows a warning and returns
@@ -85,13 +87,22 @@ NVDA's bundled eSpeak NG data for every language except Kurmanji, which the engi
 itself unless the voice sets `kurmanji_use_espeak`), and `DENGJEN_GRPC=info`. If the engine
 reports `Failed to initialize eSpeak-ng` during synthesis, the add-on appends the data directory
 path to the error, because NVDA's data can drift from the engine's eSpeak library after an NVDA
-update. Creation flags are `DETACHED_PROCESS`,
+update. `DENGJEN_VOICES_DIR` points at `dengjen/voices` in the NVDA configuration directory, and the
+engine loads voice configurations only from there by default. When a link in that directory leads to
+a folder outside it, `DENGJEN_GRPC_VOICE_ROOTS` lists the directory and each such folder. To keep a
+voice elsewhere, link its whole folder: the engine refuses a model file that is itself a link out of
+the voice's folder. Neither path may contain `;`. The add-on looks for links when it starts the
+engine, so a new link needs an engine restart. Creation flags are `DETACHED_PROCESS`,
 `CREATE_NEW_PROCESS_GROUP` and `ABOVE_NORMAL_PRIORITY_CLASS`. Output goes to
 `logs/dengjen-tts-grpc.log` under the voices base directory.
 . Waits up to `PORT_HANDSHAKE_TIMEOUT` (10 s) for the log to contain the line
 `DENGJEN_GRPC_LISTENING port=<n>`. The newline is required, so a half-flushed line is never read
 as a short port number. If the process exits first, or time runs out, the process is killed and
 the function returns `False`.
+. Reads the `DENGJEN_GRPC_TLS_CERT_DER=<base64>` line, which the engine prints before the port
+line. The add-on sets `DENGJEN_GRPC_TLS_EPHEMERAL=1`, so the engine generates a certificate for
+this launch only. Without that line the process is killed and the function returns `False`. The
+add-on never falls back to plaintext, so it needs engine 6.0.1 or newer.
 
 == Cleaning up stale helpers
 

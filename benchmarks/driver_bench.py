@@ -274,7 +274,12 @@ def first_audio_cases():
 
 
 _MISSING = object()
-_GRPC_GLOBAL_ATTRS = ("appDir", "DENGJEN_GRPC_SERVER_PORT", "GRPC_SERVER_PROCESS")
+_GRPC_GLOBAL_ATTRS = (
+    "appDir",
+    "DENGJEN_GRPC_SERVER_PORT",
+    "GRPC_SERVER_PROCESS",
+    "DENGJEN_GRPC_TLS_CERT",
+)
 _GRPC_PATCHED_ATTRS = (
     "_vcruntime_missing",
     "_reap_stale_grpc_servers",
@@ -327,6 +332,7 @@ def _fake_grpc_popen(**kwargs):
     """Write the port-handshake banner immediately and return a stub process."""
     stdout = kwargs.get("stdout")
     if hasattr(stdout, "write"):
+        stdout.write(b"DENGJEN_GRPC_TLS_CERT_DER=ZmFrZQ==\n")
         stdout.write(b"DENGJEN_GRPC_LISTENING port=50051\n")
         stdout.flush()
     return types.SimpleNamespace(
@@ -381,10 +387,15 @@ def _patched_grpc(target):
                 CREATE_NEW_PROCESS_GROUP=0,
                 ABOVE_NORMAL_PRIORITY_CLASS=0,
             )
+            # Both channel kinds: the same harness also measures older trees.
             grpc_mod.grpc = types.SimpleNamespace(
+                ssl_channel_credentials=lambda **_options: None,
                 aio=types.SimpleNamespace(
-                    insecure_channel=lambda _target, **_options: _FakeGrpcChannel()
-                )
+                    insecure_channel=lambda _target, **_options: _FakeGrpcChannel(),
+                    secure_channel=lambda _target, _credentials, **_options: (
+                        _FakeGrpcChannel()
+                    ),
+                ),
             )
             grpc_mod.DengjenGrpcStub = lambda _channel: service
             yield grpc_mod, service

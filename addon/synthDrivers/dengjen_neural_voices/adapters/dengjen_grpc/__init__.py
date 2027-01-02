@@ -38,6 +38,12 @@ with import_bundled_library():
     from .auth import TOKEN_ENVIRONMENT_VARIABLE, client_interceptors, new_token
     from .grpc_protos import dengjen_grpc_pb2 as msgs
     from .grpc_protos.dengjen_grpc_pb2_grpc import DengjenGrpcStub
+    from .tls import (
+        CERTIFICATE_FILE_ENVIRONMENT_VARIABLES,
+        EPHEMERAL_ENVIRONMENT_VARIABLE,
+        printed_certificate,
+    )
+    from .voice_roots import VOICE_ROOTS_ENVIRONMENT_VARIABLE, voice_roots_environment
 
 VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 SERVER_CHECK_TIMEOUT = 15
@@ -66,6 +72,7 @@ _SAVED_NAMES = (
     "DENGJEN_GRPC_SERVER_PORT",
     "GRPC_SERVER_PROCESS",
     "DENGJEN_GRPC_AUTH_TOKEN",
+    "DENGJEN_GRPC_TLS_CERT",
 )
 
 
@@ -96,6 +103,7 @@ class _EngineState:
     process: subprocess.Popen | None = None
     port: int | None = None
     token: str | None = None
+    certificate: bytes | None = None
     log_handle: object | None = None
     channel: object | None = None
     channel_port: int | None = None
@@ -305,7 +313,11 @@ def _reap_stale_grpc_servers(grpc_server_exe):
 
 
 def _saved_server_is_alive():
-    if not hasattr(globalVars, "DENGJEN_GRPC_SERVER_PORT"):
+    # A helper saved by an add-on version without TLS has no certificate to trust.
+    if not all(
+        hasattr(globalVars, name)
+        for name in ("DENGJEN_GRPC_SERVER_PORT", "DENGJEN_GRPC_TLS_CERT")
+    ):
         return False
     saved = getattr(globalVars, "GRPC_SERVER_PROCESS", None)
     try:
@@ -353,9 +365,23 @@ def _server_exe():
 
 def _engine_environment(token):
     env = os.environ.copy()
+    # Inherited values would stop the helper's startup or change which voices it loads.
+    for name in (
+        *CERTIFICATE_FILE_ENVIRONMENT_VARIABLES,
+        "DENGJEN_GRPC_VOICES_DIR",
+        "DENGJEN_GRPC_VOICES_CATALOGUE_URL",
+        "DENGJEN_GRPC_VOICES_FILES_BASE_URL",
+        "DENGJEN_GRPC_VOICES_MODEL_TYPE",
+        VOICE_ROOTS_ENVIRONMENT_VARIABLE,
+    ):
+        env.pop(name, None)
+    voices_dir = os.path.join(DENGJEN_VOICES_BASE_DIR, "voices")
+    env.update(voice_roots_environment(voices_dir))
     env.update(
         {
+            "DENGJEN_VOICES_DIR": voices_dir,
             TOKEN_ENVIRONMENT_VARIABLE: token,
+            EPHEMERAL_ENVIRONMENT_VARIABLE: "1",
             "DENGJEN_GRPC_SERVER_PORT": "0",
             "DENGJEN_ESPEAKNG_DATA_DIRECTORY": os.fspath(_nvda_espeak_data_dir()),
             "DENGJEN_GRPC": "info",
@@ -434,29 +460,32 @@ def _publish_process(process, shutdowns):
         return True
 
 
-def _publish_server(process, port, token, shutdowns):
+def _publish_server(process, port, token, certificate, shutdowns):
     with _STATE.lock:
         if not _launch_is_current(shutdowns):
             return False
         _STATE.port = port
         _STATE.token = token
+        _STATE.certificate = certificate
         _STATE.generation += 1
         globalVars.DENGJEN_GRPC_SERVER_PORT = port
         globalVars.GRPC_SERVER_PROCESS = process
         globalVars.DENGJEN_GRPC_AUTH_TOKEN = token
+        globalVars.DENGJEN_GRPC_TLS_CERT = certificate
         return True
 
 
 def _await_handshake(process, log_path, token, shutdowns):
     try:
         port = _wait_for_listening_port(process, log_path)
+        certificate = printed_certificate(log_path)
     except Exception:
         log.exception(
             "Dengjen GRPC server did not report a listening port; killing it.",
         )
         _abandon_unready_server(process)
         return False
-    if _publish_server(process, port, token, shutdowns):
+    if _publish_server(process, port, token, certificate, shutdowns):
         return True
     log.info("The add-on shut down while the GRPC server started; killing it.")
     _abandon_unready_server(process)
@@ -482,6 +511,7 @@ def _adopt_saved_server():
     _STATE.port = globalVars.DENGJEN_GRPC_SERVER_PORT
     _STATE.process = globalVars.GRPC_SERVER_PROCESS
     _STATE.token = getattr(globalVars, "DENGJEN_GRPC_AUTH_TOKEN", None)
+    _STATE.certificate = globalVars.DENGJEN_GRPC_TLS_CERT
 
 
 def start_grpc_server():
@@ -536,8 +566,9 @@ async def _discard_channel():
 
 def _open_channel(port):
     # The helper binds IPv4 loopback only, and its token must not go through a proxy.
-    _STATE.channel = grpc.aio.insecure_channel(
+    _STATE.channel = grpc.aio.secure_channel(
         f"127.0.0.1:{port}",
+        grpc.ssl_channel_credentials(root_certificates=_STATE.certificate),
         interceptors=_channel_interceptors(),
         options=(("grpc.enable_http_proxy", 0),),
     )
@@ -641,9 +672,7 @@ async def _clear_stale_server_state():
     process, _STATE.process = _STATE.process, None
     _STATE.port = None
     await _discard_channel()
-    for name in ("DENGJEN_GRPC_SERVER_PORT", "GRPC_SERVER_PROCESS"):
-        if hasattr(globalVars, name):
-            delattr(globalVars, name)
+    _clear_saved_server_state()
     if process is not None:
         try:
             process.kill()

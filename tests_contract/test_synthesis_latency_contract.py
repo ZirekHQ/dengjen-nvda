@@ -66,7 +66,7 @@ sys.modules.setdefault(
     ),
 )
 
-from tests_contract.conftest import REPO_ROOT
+from tests_contract.conftest import REPO_ROOT, install_as_user_voice
 
 _SYNTH_PKG_DIR = os.path.join(
     REPO_ROOT, "addon", "synthDrivers", "dengjen_neural_voices"
@@ -127,7 +127,7 @@ def downloaded_voice(tmp_path_factory):
     config_path = voice_dir / f"{VOICE_KEY}.onnx.json"
     _download(f"{VOICE_FILES_BASE_URL}/{VOICE_KEY}.onnx", onnx_path)
     _download(f"{VOICE_FILES_BASE_URL}/{VOICE_KEY}.onnx.json", config_path)
-    return str(config_path)
+    return install_as_user_voice(config_path)
 
 
 @pytest.fixture(scope="session")
@@ -173,7 +173,7 @@ def kokoro_voice(backend, kokoro_config_path, loaded_voice):
     # Kokoro speech slows the engine's first Piper load past the load timeout
     # (test_kokoro_voice_contract.py pins it), so this fixture takes `loaded_voice`,
     # which loads Piper first.
-    voice = backend.load_voice(kokoro_config_path)
+    voice = backend.load_voice(install_as_user_voice(kokoro_config_path))
     _first_chunk_seconds(backend, voice, "Hello.")
     return voice
 

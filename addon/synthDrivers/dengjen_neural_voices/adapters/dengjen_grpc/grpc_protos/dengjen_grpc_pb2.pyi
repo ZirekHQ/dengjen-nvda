@@ -50,7 +50,7 @@ class VoiceRef(_message.Message):
     def __init__(self, voice_key: _Optional[str] = ...) -> None: ...
 
 class VoiceDescriptor(_message.Message):
-    __slots__ = ("voice_key", "synthesis_options", "speakers", "audio", "language", "quality", "supports_streaming_output")
+    __slots__ = ("voice_key", "synthesis_options", "speakers", "audio", "language", "quality", "supports_streaming_output", "sound_set")
     class SpeakersEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -65,6 +65,7 @@ class VoiceDescriptor(_message.Message):
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     QUALITY_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_STREAMING_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    SOUND_SET_FIELD_NUMBER: _ClassVar[int]
     voice_key: str
     synthesis_options: SynthesisSettings
     speakers: _containers.ScalarMap[int, str]
@@ -72,7 +73,8 @@ class VoiceDescriptor(_message.Message):
     language: str
     quality: VoiceQuality
     supports_streaming_output: bool
-    def __init__(self, voice_key: _Optional[str] = ..., synthesis_options: _Optional[_Union[SynthesisSettings, _Mapping]] = ..., speakers: _Optional[_Mapping[int, str]] = ..., audio: _Optional[_Union[AudioFormat, _Mapping]] = ..., language: _Optional[str] = ..., quality: _Optional[_Union[VoiceQuality, str]] = ..., supports_streaming_output: _Optional[bool] = ...) -> None: ...
+    sound_set: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, voice_key: _Optional[str] = ..., synthesis_options: _Optional[_Union[SynthesisSettings, _Mapping]] = ..., speakers: _Optional[_Mapping[int, str]] = ..., audio: _Optional[_Union[AudioFormat, _Mapping]] = ..., language: _Optional[str] = ..., quality: _Optional[_Union[VoiceQuality, str]] = ..., supports_streaming_output: _Optional[bool] = ..., sound_set: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class VoiceConfigLocation(_message.Message):
     __slots__ = ("path",)
@@ -81,18 +83,20 @@ class VoiceConfigLocation(_message.Message):
     def __init__(self, path: _Optional[str] = ...) -> None: ...
 
 class SynthesisRequest(_message.Message):
-    __slots__ = ("voice_key", "text", "prosody", "synthesis_mode", "batch_size")
+    __slots__ = ("voice_key", "text", "prosody", "synthesis_mode", "batch_size", "phonemes")
     VOICE_KEY_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     PROSODY_FIELD_NUMBER: _ClassVar[int]
     SYNTHESIS_MODE_FIELD_NUMBER: _ClassVar[int]
     BATCH_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PHONEMES_FIELD_NUMBER: _ClassVar[int]
     voice_key: str
     text: str
     prosody: ProsodyControls
     synthesis_mode: SynthesisMode
     batch_size: int
-    def __init__(self, voice_key: _Optional[str] = ..., text: _Optional[str] = ..., prosody: _Optional[_Union[ProsodyControls, _Mapping]] = ..., synthesis_mode: _Optional[_Union[SynthesisMode, str]] = ..., batch_size: _Optional[int] = ...) -> None: ...
+    phonemes: str
+    def __init__(self, voice_key: _Optional[str] = ..., text: _Optional[str] = ..., prosody: _Optional[_Union[ProsodyControls, _Mapping]] = ..., synthesis_mode: _Optional[_Union[SynthesisMode, str]] = ..., batch_size: _Optional[int] = ..., phonemes: _Optional[str] = ...) -> None: ...
 
 class SynthesisSettings(_message.Message):
     __slots__ = ("speaker", "length_scale", "noise_scale", "noise_w", "parameters")

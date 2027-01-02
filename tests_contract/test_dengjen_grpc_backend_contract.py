@@ -57,7 +57,7 @@ sys.modules.setdefault(
     ),
 )
 
-from tests_contract.conftest import REPO_ROOT
+from tests_contract.conftest import REPO_ROOT, install_as_user_voice
 
 _SYNTH_PKG_DIR = os.path.join(
     REPO_ROOT, "addon", "synthDrivers", "dengjen_neural_voices"
@@ -94,7 +94,7 @@ def downloaded_voice(tmp_path_factory):
     config_path = voice_dir / f"{VOICE_KEY}.onnx.json"
     _download(f"{VOICE_FILES_BASE_URL}/{VOICE_KEY}.onnx", onnx_path)
     _download(f"{VOICE_FILES_BASE_URL}/{VOICE_KEY}.onnx.json", config_path)
-    return str(config_path)
+    return install_as_user_voice(config_path)
 
 
 @pytest.fixture(scope="session")
@@ -109,7 +109,10 @@ class TestDengjenGrpcBackendContract:
     def test_the_spawned_server_rejects_a_call_without_its_launch_token(self, backend):
         grpc = dengjen_grpc.grpc
         address = f"localhost:{dengjen_grpc.DENGJEN_GRPC_SERVER_PORT}"
-        with grpc.insecure_channel(address) as channel:
+        credentials = grpc.ssl_channel_credentials(
+            root_certificates=dengjen_grpc.globalVars.DENGJEN_GRPC_TLS_CERT
+        )
+        with grpc.secure_channel(address, credentials) as channel:
             stub = dengjen_grpc.DengjenGrpcStub(channel)
             with pytest.raises(grpc.RpcError) as rejection:
                 stub.GetDengjenVersion(dengjen_grpc.msgs.Empty(), timeout=CALL_TIMEOUT)

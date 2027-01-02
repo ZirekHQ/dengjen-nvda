@@ -69,6 +69,7 @@ from dengjen_neural_voices import aio
 from dengjen_neural_voices.adapters.dengjen_grpc import DengjenGrpcBackend
 
 from tests_contract.conftest import KOKORO_PRESETS as PRESETS_UNDER_TEST
+from tests_contract.conftest import install_as_user_voice
 
 CALL_TIMEOUT = 30
 
@@ -83,7 +84,7 @@ def backend():
 
 @pytest.fixture(scope="session")
 def loaded_voice(backend, kokoro_config_path):
-    voice = backend.load_voice(kokoro_config_path)
+    voice = backend.load_voice(install_as_user_voice(kokoro_config_path))
 
     @aio.asyncio_coroutine_to_concurrent_future
     async def _warm_up():
@@ -139,7 +140,7 @@ def unused_piper_voice(tmp_path_factory):
         url = f"{PIPER_VOICE_BASE_URL}/{PIPER_VOICE_KEY}{suffix}"
         with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
             (voice_dir / f"{PIPER_VOICE_KEY}{suffix}").write_bytes(response.read())
-    return str(voice_dir / f"{PIPER_VOICE_KEY}.onnx.json")
+    return install_as_user_voice(voice_dir / f"{PIPER_VOICE_KEY}.onnx.json")
 
 
 def test_a_piper_voice_loads_after_a_kokoro_voice_has_spoken(

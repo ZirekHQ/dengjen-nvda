@@ -91,6 +91,10 @@ message VoiceDescriptor {
   optional string language = 5;
   optional VoiceQuality quality = 6;
   optional bool supports_streaming_output = 7;
+  // The phoneme symbols the voice accepts, sorted, without padding and boundary symbols; an
+  // OpenJTalk voice lists single characters. A space is accepted between phonemes even when the
+  // list omits it. Empty for a model without a phoneme map.
+  repeated string sound_set = 8;
 }
 
 message VoiceConfigLocation {
@@ -106,6 +110,10 @@ message SynthesisRequest {
   // Only meaningful when synthesis_mode is MODE_BATCHED. Unset uses the
   // server's default; an explicit 0 is rejected as invalid_argument.
   optional uint32 batch_size = 5;
+  // The phoneme symbols of one utterance in the voice's sound set, with spaces between words. A
+  // MeloTTS voice reads one `phones:tone` group per line. Set either this or a non-empty text.
+  // synthesis_mode and batch_size do not apply.
+  optional string phonemes = 6;
 }
 
 message SynthesisSettings {
