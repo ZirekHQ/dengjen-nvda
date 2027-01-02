@@ -529,15 +529,10 @@ msgstr ""
 
 #: buildVars.py:16
 msgid ""
-"Deferred the NVDA restart triggered after installing a downloaded voice by "
-"200ms, instead of calling core.restart() immediately when the confirmation "
-"dialog closes. This is a best-effort mitigation for a suspected NVDA-core "
-"race between that dialog closing and NVDA's own foreground-window handoff, "
-"which can cause the restart to be silently refused (issue #191)."
+"Updated the speech engine to Dengjen 6.0.1. Added a setting for the pause "
+"between sentences. The add-on now restarts its speech helper and reloads its "
+"voices if the helper stops."
 msgstr ""
-"ダウンロードした音声のインストール後にトリガーされる NVDA の再起動を、確認ダイアログが閉じた直後に core.restart() "
-"を呼び出すのではなく 200 ミリ秒遅延させました。これはダイアログのクローズと NVDA "
-"のフォアグラウンドウィンドウ引き渡しとの間の競合により再起動が拒否される問題を緩和するための対策です (issue #191)。"
 
 #: addon\installTasks.py:76
 msgid ""
