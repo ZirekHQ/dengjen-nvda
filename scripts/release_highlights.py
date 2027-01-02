@@ -38,9 +38,10 @@ def problems(text, version):
     if not title or title[1] != series:
         found.append(f"the first line must be '# Highlights of {series}'")
     if DRAFT_MARK in text:
-        found.append(
-            "it is still a draft: edit the list, then delete the DRAFT comment"
-        )
+        return [
+            *found,
+            "it is still a draft: edit the list, then delete the DRAFT comment",
+        ]
     items = [line for line in text.splitlines() if line.startswith("- ")]
     if not 1 <= len(items) <= MAX_ITEMS:
         found.append(f"it needs 1 to {MAX_ITEMS} highlights and has {len(items)}")
@@ -67,7 +68,7 @@ def draft_text(version, commits):
             "",
             f"{DRAFT_MARK} turn this list into 1 to {MAX_ITEMS} highlights for people who use the add-on,",
             "most important first, each like this:",
-            "- **Kurmanji voice:** The voice manager now offers a Kurmanji voice.",
+            "  - **Kurmanji voice:** The voice manager now offers a Kurmanji voice.",
             "Then delete this comment. The tests fail until you do. -->",
             "",
             *lines,

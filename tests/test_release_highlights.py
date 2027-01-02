@@ -56,7 +56,9 @@ def test_a_draft_lists_breaking_changes_then_features_and_is_not_ready():
         "- BREAKING fix: change the config file (#4)",
         "- feat: add a pause setting (#1)",
     ]
-    assert any("still a draft" in problem for problem in rh.problems(text, "5.0.0"))
+    assert rh.problems(text, "5.0.0") == [
+        "it is still a draft: edit the list, then delete the DRAFT comment"
+    ]
 
 
 def test_notes_name_the_series():
