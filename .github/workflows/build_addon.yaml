@@ -263,7 +263,8 @@ jobs:
         if [ -n "$PREVIOUS_TAG" ]; then
           args+=(-f previous_tag_name="$PREVIOUS_TAG")
         fi
-        gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" -q .body > changelog.md
+        python3 scripts/release_highlights.py notes "$TAG" > changelog.md
+        gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" -q .body >> changelog.md
         echo -e "\nSHA256: " >> changelog.md
         sha256sum -- *.nvda-addon >> changelog.md
 
