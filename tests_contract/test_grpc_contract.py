@@ -27,12 +27,13 @@ import espeakng_loader
 import grpc
 import grpc_protos.dengjen_grpc_pb2 as msgs
 import grpc_protos.dengjen_grpc_pb2_grpc as pb2_grpc
+from tls import EPHEMERAL_ENVIRONMENT_VARIABLE, printed_certificate
 
 from tests_contract.conftest import BIN_DIRECTORY, GRPC_SERVER_EXE
 
 STARTUP_TIMEOUT = 15
 STARTUP_POLL_INTERVAL = 0.5
-AUTH_TOKEN = "contract-test-token"
+AUTH_TOKEN = "contract-test-token-of-32-characters"
 AUTH_METADATA = (("authorization", f"Bearer {AUTH_TOKEN}"),)
 
 _LISTENING_LINE_RE = re.compile(r"DENGJEN_GRPC_LISTENING port=(\d+)\r?\n")
@@ -57,7 +58,7 @@ def _wait_for_listening_port(process, log_path, timeout, poll_interval=0.05):
 
 
 @pytest.fixture(scope="session")
-def grpc_server():
+def grpc_server(tmp_path_factory):
     assert os.path.exists(GRPC_SERVER_EXE), (
         f"dengjen-tts-grpc.exe not found at {GRPC_SERVER_EXE}"
     )
@@ -72,6 +73,8 @@ def grpc_server():
             "DENGJEN_ESPEAKNG_DATA_DIRECTORY": espeakng_data_dir,
             "DENGJEN_GRPC": "info",
             "DENGJEN_GRPC_AUTH_TOKEN": AUTH_TOKEN,
+            EPHEMERAL_ENVIRONMENT_VARIABLE: "1",
+            "DENGJEN_GRPC_VOICE_ROOTS": os.fspath(tmp_path_factory.getbasetemp()),
         }
     )
 
@@ -99,7 +102,10 @@ def grpc_server():
             f"Server log:\n{server_log}"
         )
 
-    channel = grpc.insecure_channel(f"localhost:{port}")
+    credentials = grpc.ssl_channel_credentials(
+        root_certificates=printed_certificate(log_path)
+    )
+    channel = grpc.secure_channel(f"localhost:{port}", credentials)
     stub = pb2_grpc.DengjenGrpcStub(channel)
 
     deadline = time.monotonic() + STARTUP_TIMEOUT

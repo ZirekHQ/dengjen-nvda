@@ -794,18 +794,28 @@ class TestClearSavedServerState:
         dengjen_grpc._clear_saved_server_state()
 
 
+def _save_certificate(monkeypatch):
+    import globalVars
+
+    monkeypatch.setitem(
+        vars(globalVars), "DENGJEN_GRPC_TLS_CERT", b"fake-saved-certificate"
+    )
+
+
 class TestSavedServerIsAlive:
-    def test_true_when_saved_and_poll_reports_running(self):
+    def test_true_when_saved_and_poll_reports_running(self, monkeypatch):
         import globalVars
 
         globalVars.DENGJEN_GRPC_SERVER_PORT = 12345
         globalVars.GRPC_SERVER_PROCESS = types.SimpleNamespace(poll=lambda: None)
+        _save_certificate(monkeypatch)
 
         assert dengjen_grpc._saved_server_is_alive()
 
-    def test_false_when_poll_reports_exited(self):
+    def test_false_when_poll_reports_exited(self, monkeypatch):
         import globalVars
 
+        _save_certificate(monkeypatch)
         globalVars.DENGJEN_GRPC_SERVER_PORT = 12345
         globalVars.GRPC_SERVER_PROCESS = types.SimpleNamespace(poll=lambda: 1)
 
@@ -819,12 +829,13 @@ class TestSavedServerIsAlive:
 
         assert not dengjen_grpc._saved_server_is_alive()
 
-    def test_false_when_poll_raises(self):
+    def test_false_when_poll_raises(self, monkeypatch):
         import globalVars
 
         def _broken_poll():
             raise OSError("no such process")
 
+        _save_certificate(monkeypatch)
         globalVars.DENGJEN_GRPC_SERVER_PORT = 12345
         globalVars.GRPC_SERVER_PROCESS = types.SimpleNamespace(poll=_broken_poll)
 
@@ -873,6 +884,7 @@ class TestStartGrpcServerReusesOrClearsSavedState:
         fake_process = types.SimpleNamespace(poll=lambda: None)
         globalVars.DENGJEN_GRPC_SERVER_PORT = 12345
         globalVars.GRPC_SERVER_PROCESS = fake_process
+        _save_certificate(monkeypatch)
         monkeypatch.setattr(dengjen_grpc, "GRPC_SERVER_PROCESS", None)
         monkeypatch.setattr(dengjen_grpc, "DENGJEN_GRPC_SERVER_PORT", None)
 
@@ -886,6 +898,7 @@ class TestStartGrpcServerReusesOrClearsSavedState:
         import globalVars
 
         dead_process = types.SimpleNamespace(poll=lambda: 1)
+        _save_certificate(monkeypatch)
         globalVars.DENGJEN_GRPC_SERVER_PORT = 12345
         globalVars.GRPC_SERVER_PROCESS = dead_process
         monkeypatch.setattr(dengjen_grpc, "_vcruntime_missing", lambda: True)
@@ -1095,7 +1108,7 @@ class TestInitializeChannelPortStaleness:
 
         created_channels = []
 
-        def _create_channel(target, interceptors=None, options=None):
+        def _create_channel(target, credentials, interceptors=None, options=None):
             channel = _FakeAioChannelForInitialize()
             channel.target = target
             channel.options = dict(options or ())
@@ -1124,7 +1137,7 @@ class TestInitializeChannelPortStaleness:
             )
             monkeypatch.setattr(dengjen_grpc.aio.ENGINE, "event_loop", loop)
             monkeypatch.setattr(
-                dengjen_grpc.grpc.aio, "insecure_channel", _create_channel
+                dengjen_grpc.grpc.aio, "secure_channel", _create_channel
             )
             monkeypatch.setattr(
                 dengjen_grpc, "DengjenGrpcStub", lambda channel: f"stub-for-{channel}"

@@ -5,6 +5,7 @@ class whose behaviour is spelled out. All tokens are fake values.
 """
 
 import asyncio
+import base64
 import contextlib
 import dataclasses
 import functools
@@ -34,8 +35,21 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
 
 
-def listening(port, newline="\n"):
-    return f"DENGJEN_GRPC_LISTENING port={port}{newline}".encode()
+FAKE_CERTIFICATE_DER = b"fake-certificate-A"
+
+
+def certificate_line(der=FAKE_CERTIFICATE_DER, newline="\n"):
+    encoded = base64.b64encode(der).decode()
+    return f"DENGJEN_GRPC_TLS_CERT_DER={encoded}{newline}".encode()
+
+
+def listening(port, newline="\n", certificate=None):
+    """What the helper prints once it serves: its certificate, then its port."""
+    printed = certificate_line(newline=newline) if certificate is None else certificate
+    return printed + f"DENGJEN_GRPC_LISTENING port={port}{newline}".encode()
+
+
+ChannelCredentials = namedtuple("ChannelCredentials", "root_certificates")
 
 
 # ---------------------------------------------------------------- ports.tts_backend
@@ -201,7 +215,8 @@ class FakeService:
 
 
 class FakeChannel:
-    def __init__(self, world, target, interceptors, options):
+    def __init__(self, world, target, credentials, interceptors, options):
+        self.credentials = credentials
         self.world = world
         self.target = target
         self.interceptors = interceptors
@@ -539,12 +554,13 @@ class World:
         grpc_aio = module("grpc.aio")
         grpc.aio = grpc_aio
 
-        def insecure_channel(target, interceptors=None, options=None):
-            channel = FakeChannel(world, target, interceptors, options)
+        def secure_channel(target, credentials, interceptors=None, options=None):
+            channel = FakeChannel(world, target, credentials, interceptors, options)
             world.channels.append(channel)
             return channel
 
-        grpc_aio.insecure_channel = insecure_channel
+        grpc.ssl_channel_credentials = ChannelCredentials
+        grpc_aio.secure_channel = secure_channel
         grpc_aio.Metadata = Metadata
         for name in (
             "UnaryUnaryClientInterceptor",

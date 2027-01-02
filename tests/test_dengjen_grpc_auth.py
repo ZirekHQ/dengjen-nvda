@@ -46,6 +46,7 @@ def spawn(monkeypatch, tmp_path):
     monkeypatch.setattr(globalVars, "appDir", str(tmp_path), raising=False)
     monkeypatch.setattr(dengjen_grpc, "japanese_dictionary_environment", lambda *_: {})
     monkeypatch.setattr(dengjen_grpc, "_wait_for_listening_port", lambda *_: 4321)
+    monkeypatch.setattr(dengjen_grpc, "printed_certificate", lambda *_: b"fake-pem")
     monkeypatch.setattr(dengjen_grpc, "_clear_saved_server_state", lambda: None)
     for name in (
         "GRPC_SERVER_PROCESS",
@@ -58,6 +59,7 @@ def spawn(monkeypatch, tmp_path):
         "DENGJEN_GRPC_SERVER_PORT",
         "GRPC_SERVER_PROCESS",
         "DENGJEN_GRPC_AUTH_TOKEN",
+        "DENGJEN_GRPC_TLS_CERT",
     ):
         monkeypatch.setattr(globalVars, name, None, raising=False)
         monkeypatch.delattr(globalVars, name)

@@ -83,7 +83,8 @@ def _spawn_real_helper():
                 espeakng_loader.get_data_path()
             ),
             "DENGJEN_GRPC": "info",
-            "DENGJEN_GRPC_AUTH_TOKEN": "contract-test-token",
+            "DENGJEN_GRPC_AUTH_TOKEN": "contract-test-token-of-32-characters",
+            "DENGJEN_GRPC_TLS_EPHEMERAL": "1",
         }
     )
     process = subprocess.Popen(

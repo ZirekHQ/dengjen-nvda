@@ -180,6 +180,7 @@ def test_rule047_skipped_when_saved_engine_is_alive(vm, world, exe):
     world.globalVars.DENGJEN_GRPC_SERVER_PORT = 50001
     world.globalVars.GRPC_SERVER_PROCESS = FakeProcess({})
     world.globalVars.DENGJEN_GRPC_AUTH_TOKEN = "fake-token-SAVED"
+    world.globalVars.DENGJEN_GRPC_TLS_CERT = b"fake-saved-certificate"
     vm._reap_if_needed(exe)
     assert world.psutil_calls == []
     assert world.globalVars.DENGJEN_GRPC_SERVER_PORT == 50001
@@ -194,6 +195,7 @@ def test_rule047_without_live_saved_engine_state_is_cleared_then_scan_runs(
     world.globalVars.DENGJEN_GRPC_SERVER_PORT = 50001
     world.globalVars.GRPC_SERVER_PROCESS = dead
     world.globalVars.DENGJEN_GRPC_AUTH_TOKEN = "fake-token-SAVED"
+    world.globalVars.DENGJEN_GRPC_TLS_CERT = b"fake-saved-certificate"
     vm._reap_if_needed(exe)
     assert world.psutil_calls == [("process_iter", ["name", "exe"])]
     assert not hasattr(world.globalVars, "DENGJEN_GRPC_SERVER_PORT")
