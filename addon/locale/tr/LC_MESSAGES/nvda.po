@@ -429,7 +429,7 @@ msgid "Adds fast, local neural text-to-speech voices to NVDA. Provides a synthes
 msgstr ""
 
 #: buildVars.py:16
-msgid "Deferred the NVDA restart triggered after installing a downloaded voice by 200ms, instead of calling core.restart() immediately when the confirmation dialog closes. This is a best-effort mitigation for a suspected NVDA-core race between that dialog closing and NVDA's own foreground-window handoff, which can cause the restart to be silently refused (issue #191)."
+msgid "Updated the speech engine to Dengjen 6.0.1. Added a setting for the pause between sentences. The add-on now restarts its speech helper and reloads its voices if the helper stops."
 msgstr ""
 
 #: addon\installTasks.py:76

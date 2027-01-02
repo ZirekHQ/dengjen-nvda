@@ -13,11 +13,9 @@ addon_info = AddonInfo(
     ),
     addon_version="4.3.0",
     addon_changelog=_(
-        "Deferred the NVDA restart triggered after installing a downloaded voice by 200ms, "
-        "instead of calling core.restart() immediately when the confirmation dialog closes. "
-        "This is a best-effort mitigation for a suspected NVDA-core race between that dialog closing "
-        "and NVDA's own foreground-window handoff, which can cause the restart to be silently refused "
-        "(issue #191)."
+        "Updated the speech engine to Dengjen 6.0.1. "
+        "Added a setting for the pause between sentences. "
+        "The add-on now restarts its speech helper and reloads its voices if the helper stops."
     ),
     addon_author="Musharraf Omer (original) <ibnomer2011@hotmail.com>, Ali Ustek (maintainer) <13117393+austek@users.noreply.github.com>",
     addon_url="https://github.com/zirekhq/dengjen-nvda",
