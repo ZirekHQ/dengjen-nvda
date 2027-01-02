@@ -127,7 +127,7 @@ def test_the_notes_command_warns_and_never_fails_a_release(repo, capsys):
     assert rh.main(["notes", "v4.3.0"]) == 0
     out, err = capsys.readouterr()
     assert out == ""
-    assert "No highlights for v4.3.0" in err
+    assert "No highlights for v4.3.0: the first line must be" in err
 
 
 def test_an_unknown_command_shows_the_usage(capsys):

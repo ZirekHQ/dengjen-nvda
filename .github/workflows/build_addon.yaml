@@ -263,10 +263,12 @@ jobs:
         if [ -n "$PREVIOUS_TAG" ]; then
           args+=(-f previous_tag_name="$PREVIOUS_TAG")
         fi
-        python3 scripts/release_highlights.py notes "$TAG" > changelog.md
-        gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" -q .body >> changelog.md
-        echo -e "\nSHA256: " >> changelog.md
-        sha256sum -- *.nvda-addon >> changelog.md
+        {
+          python3 scripts/release_highlights.py notes "$TAG"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" -q .body
+          echo -e "\nSHA256: "
+          sha256sum -- *.nvda-addon
+        } > changelog.md
 
     # release.yaml unconditionally re-dispatches this workflow on a retry, including
     # after a run that already published the release -- `gh release create` on an existing

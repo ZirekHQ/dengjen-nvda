@@ -114,7 +114,8 @@ def main(argv):
     if command == "notes":
         section = notes(text, version)
         if not section:
-            print(f"::warning::No highlights for {version}", file=sys.stderr)
+            reasons = "; ".join(problems(text, version))
+            print(f"::warning::No highlights for {version}: {reasons}", file=sys.stderr)
         sys.stdout.write(section)
         return 0
     title = _TITLE.search(text)
